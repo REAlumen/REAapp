@@ -7,7 +7,15 @@ export const uid = () => `${Date.now().toString(36)}${(nextId++).toString(36)}`;
 export const BLEND_MODES = [
   'Alpha', 'Add', 'Multiply', 'Screen', 'Overlay', 'Difference', 'Subtract', 'Lighten', 'Darken',
   'Exclusion', 'Hard Light', 'Soft Light', 'Luma Key', 'Luma Key I', 'Luma Is Alpha', 'Difference I', 'Dodge', 'Burn',
+  // El orden es el índice del shader (shaders.js): no reordenar.
+  '50 Add', '50 Lighten', '50 Subtract', '50 Burn', '50 Difference', '50 Distance', '50 Dodge', '50 Multiply', '50 Overlay',
+  '50 Mask', 'Displace', 'RGB', 'Shift RGB', 'Meta Mix', 'Static', 'Noisy',
+  'B&W', 'Cut', 'Dissolve', 'to Black', 'to White', 'to Color', 'LoRez', 'Push Down', 'Push Left', 'Push Right', 'Push Up',
+  'Wipe Ellipse', 'Zoom In', 'Zoom Out', 'Rotate X', 'Rotate Y', 'Cube', 'Side by Side', 'PiP', 'Tile', 'Parts',
+  'Multi Task', 'TimeSwitcher', 'JitterBug', 'Twitch',
 ];
+// Modos que dependen del tiempo o del azar: una sola captura no basta para compararlos píxel a píxel.
+export const UNSTABLE_BLENDS = ['Static', 'Noisy', 'Dissolve', 'TimeSwitcher', 'JitterBug', 'Twitch'];
 
 export const rect = (x, y, w, h) => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
 

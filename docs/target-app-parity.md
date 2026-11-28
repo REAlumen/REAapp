@@ -1,6 +1,6 @@
 # Igualdad con la app de referencia
 
-Generado por `node tools/parity.mjs` el 2026-11-03. No editar a mano.
+Generado por `node tools/parity.mjs` el 2026-11-28. No editar a mano.
 
 **Amplitud: 24.9 %** (presentes + la mitad de los parciales, sobre 387 temas únicos de la ayuda de la app de referencia).
 
@@ -10,7 +10,7 @@ Generado por `node tools/parity.mjs` el 2026-11-03. No editar a mano.
 |---|---|---:|---:|
 | Temas de la ayuda presentes | 80 | 387 | 20.7 |
 | Temas de la ayuda parciales | 33 | 387 | 8.5 |
-| Modos de mezcla con el mismo nombre | 18 | 59 | 30.5 |
+| Modos de mezcla con el mismo nombre | 59 | 59 | 100.0 |
 | Efectos de video con el mismo nombre | 17 | 110 | 15.5 |
 | Fuentes con el mismo nombre | 10 | 21 | 47.6 |
 | Operaciones de la API REST | 0 | 171 | 0.0 |
@@ -20,7 +20,7 @@ La clasificación de la ayuda es manual (`parity/status.json`) y lo no listado c
 Efectos y fuentes salen de la API en vivo de la app de referencia (`parity/reference.json`), sin plugins de terceros ni dispositivos de este equipo.
 
 ## Modos de mezcla que faltan
-50 Add, 50 Burn, 50 Difference, 50 Distance, 50 Dodge, 50 Lighten, 50 Mask, 50 Multiply, 50 Overlay, 50 Subtract, B&W, Cube, Cut, Displace, Dissolve, JitterBug, LoRez, Meta Mix, Multi Task, Noisy, Parts, PiP, Push Down, Push Left, Push Right, Push Up, RGB, Rotate X, Rotate Y, Shift RGB, Side by Side, Static, Tile, TimeSwitcher, to Black, to Color, to White, Twitch, Wipe Ellipse, Zoom In, Zoom Out
+
 
 ## Efectos que faltan
 Acuarela, Auto Mask, Bendoscope, Bloom, Blur, Border, Bright.Contrast, Bumper, Chaser, ChromaKey, Circles, Color Pass, Crop, Cube Tiles, Delay RGB, Dilate, Displace, Distortion, Dither, Dot Screen, Drop Shadow, Edge Detection, Exposure, Fish Eye, Fragment, Freeze, Goo, Grid, Grid Cloner, Hatched, Heat, Hue Rotate, Infinite Zoom, Iterate, Keystone, Keystone Crop, Keystone Mask, Kuwahara, Levels, Linear Cloner, Mask, Meta Shape, Mirror Quad, MultiScreener, Noisy, Particle System, Pixel Blur, Pixel High Pass, Point Grid, PolarKaleido, Polkadot, Posterize, Radar, Radial Cloner, Random, Raster, Recolor, Reveal, Saturation, SearchLight, Shape Mask, Shaper, Sharpen, Slice Delay, Slice Transform, Snow, Snowy, Solid Color, Sparkles, Sphere, Stingy Sphere, Stop Motion, Stripper, Strobe, Strokes, Suckr, Terrain, Text Animator, Text Block, Threshold, Tiler, Tilt Shift, Tint, Trails, Transform, Triangulate, Tunnel, Twisted, Twitch, UV Map, Vibrance, VideoWall, WarpSpeed

@@ -1,5 +1,5 @@
 ﻿import { BLEND_MODES, STILL_DURATION, audioLevels, autopilotColumn, getClip, isStill, layerOpacity } from './model.js';
-import { BLEND_GLSL, EFFECTS, GENERATORS } from './shaders.js';
+import { BLEND_GLSL, EFFECTS, GENERATORS, TRANSITION_START } from './shaders.js';
 import { frameAt, isDxvCodec, openMov, readPcmAudio } from './mov.js';
 
 async function fileReader(url) {
@@ -42,6 +42,12 @@ ${BLEND_GLSL}
 void main(){
   vec4 a=texture(tex,uv), b=texture(over,uv);
   vec3 s=mix(a.rgb,b.rgb,b.a), r;
+  if(mode>=${TRANSITION_START}){vec4 x=transition(mode,uv,opacity); o=mix(a,x,gain); return;}
+  if(mode==27){ // 50 Mask: la luminancia de la capa superior recorta el alfa, a fondo a mitad de recorrido.
+    float k=1.-abs(2.*opacity-1.);
+    vec3 r2=opacity<.5?a.rgb:mix(a.rgb,s,opacity*2.-1.);
+    o=vec4(mix(a.rgb,r2,gain),a.a*(1.-.5*(1.-luma(b.rgb))*k*gain)); return;
+  }
   if(mode==0) r=mix(a.rgb,s,opacity);
   else {
     vec3 f=mix(a.rgb,blendFn(mode,a.rgb,b.rgb),b.a);

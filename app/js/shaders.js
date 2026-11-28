@@ -40,8 +40,18 @@ export const GENERATORS = {
 
 export const TEXT_PARAMS = { size: 160, r: 1, g: 1, b: 1 };
 
+// Modos 0-17: fórmulas por píxel. 18-33: también por píxel, medidos a opacidad 0.5 contra la app de referencia
+// (parity/oracle). 34 en adelante: transiciones en las que la opacidad es el avance (0 = base, 1 = capa superior).
+// Las constantes geométricas salen de las capturas a 0.5; lo que pasa a otras opacidades es interpolación propia.
+export const TRANSITION_START = 34;
+
 export const BLEND_GLSL = `
-vec3 blendFn(int m, vec3 a, vec3 b){
+float hash(vec2 n){return fract(sin(dot(n,vec2(12.9898,78.233)))*43758.5453);}
+float vnoise(vec2 q){vec2 i=floor(q),f=fract(q);f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
+float luma(vec3 c){return dot(c,vec3(.299,.587,.114));}
+vec4 at(sampler2D s, vec2 q){return (q.x<0.||q.y<0.||q.x>1.||q.y>1.)?vec4(0):texture(s,q);}
+vec3 blendBase(int m, vec3 a, vec3 b){
   if(m==1) return min(a+b,vec3(1));
   if(m==2) return a*b;
   if(m==3) return 1.-(1.-a)*(1.-b);
@@ -60,5 +70,127 @@ vec3 blendFn(int m, vec3 a, vec3 b){
   if(m==15) return 1.-abs(a-b);
   if(m==16) return min(a/max(1.-b,vec3(1e-4)),vec3(1));
   if(m==17) return max(1.-(1.-a)/max(b,vec3(1e-4)),vec3(0));
+  return b;
+}
+// Los modos "50 ..." quedan a medio camino entre la base y el modo completo.
+vec3 blendFn(int m, vec3 a, vec3 b){
+  if(m<18) return blendBase(m,a,b);
+  if(m==18) return (a+blendBase(1,a,b))*.5;
+  if(m==19) return (a+blendBase(7,a,b))*.5;
+  if(m==20) return (a+blendBase(6,a,b))*.5;
+  if(m==21) return (a+blendBase(17,a,b))*.5;
+  if(m==22) return (a+blendBase(5,a,b))*.5;
+  if(m==23) return (a+b)*.5; // 50 Distance: aproximado, la fórmula exacta sigue sin identificar.
+  if(m==24) return (a+blendBase(16,a,b))*.5;
+  if(m==25) return (a+blendBase(2,a,b))*.5;
+  if(m==26) return (a+blendBase(4,a,b))*.5;
+  if(m==27) return a; // 50 Mask: el color es la base; la capa superior se usa como máscara de alfa.
+  if(m==28) return .5+(a-b)*.5; // Displace
+  if(m==29) return min(a+b*vec3(1,.26,0),vec3(1)); // RGB
+  if(m==30){ // Shift RGB: canal rojo y verde intercambiados por mitades; azul desplazado medio cuadro arriba.
+    bool left=uv.x<.5, top=uv.y<.5;
+    return vec3(left?b.r:a.r, left?a.g:b.g, top?texture(over,vec2(uv.x,uv.y+.5)).b:a.b);
+  }
+  if(m==31) return texture(tex,vec2(fract(uv.x*101.),uv.y)).rgb*b; // Meta Mix
+  if(m==32) return vec3(step(.5,hash(uv*res+fract(time)*61.))); // Static
+  if(m==33) return min(hash(uv*res+fract(time)*37.)*(a+b),vec3(1)); // Noisy
+  return b;
+}
+// Plano girado alrededor de un eje que pasa por su centro, en perspectiva. Devuelve coordenadas de textura o -1.
+vec2 tilt(vec2 s, float ang, bool aroundX, float D){
+  vec2 p=aroundX?s:s.yx;
+  float c=cos(ang), sn=sin(ang), den=D*c+p.y*sn;
+  if(den<=0.) return vec2(-1);
+  float Y=p.y*D/den, X=p.x*(D-Y*sn)/D;
+  vec2 r=aroundX?vec2(X,Y):vec2(Y,X);
+  return vec2(r.x*.5+.5,.5-r.y*.5);
+}
+vec4 rect(sampler2D s, vec2 v, vec2 c, vec2 h){return at(s,(v-c)/(2.*h)+.5);}
+vec4 over4(vec4 base, vec4 top){return vec4(mix(base.rgb,top.rgb,top.a),max(base.a,top.a));}
+vec4 transition(int m, vec2 v, float t){
+  vec4 a=texture(tex,v), b=texture(over,v);
+  float tri=1.-abs(2.*t-1.);
+  vec2 S=vec2(2.*v.x-1.,1.-2.*v.y);
+  if(m==34){vec4 r=mix(a,over4(a,b),t); return vec4(vec3(luma(r.rgb)),r.a);} // B&W
+  if(m==35) return t<=.5?a:b; // Cut
+  if(m==36) return vnoise(v*vec2(res.x/res.y,1.)*14.)<t*1.8?b:a; // Dissolve
+  if(m>=37&&m<=39){ // to Black, to White, to Color: se suma el color, con el máximo a mitad de recorrido.
+    vec3 c=m==37?vec3(-1):m==38?vec3(1):vec3(1,.42,.176);
+    vec4 r=mix(a,b,t); return vec4(clamp(r.rgb+c*tri,0.,1.),r.a);
+  }
+  if(m==40){ // LoRez: se pixela hacia negro y vuelve con la capa superior.
+    float k=t<=.5?2.*t:2.-2.*t; vec2 n=res/mix(1.,64.,k);
+    vec2 q=(floor(v*n)+.5)/n; vec4 r=t<=.5?texture(tex,q):texture(over,q);
+    return vec4(r.rgb*(1.-k),r.a);
+  }
+  if(m==41) return v.y<t?at(over,vec2(v.x,v.y-t+1.)):at(tex,vec2(v.x,v.y-t)); // Push Down
+  if(m==42) return v.x>1.-t?at(over,vec2(v.x-1.+t,v.y)):at(tex,vec2(v.x+t,v.y)); // Push Left
+  if(m==43) return v.x<t?at(over,vec2(v.x-t+1.,v.y)):at(tex,vec2(v.x-t,v.y)); // Push Right
+  if(m==44) return v.y>1.-t?at(over,vec2(v.x,v.y-1.+t)):at(tex,vec2(v.x,v.y+t)); // Push Up
+  if(m==45) return length(v-.5)<.75*t?b:a; // Wipe Ellipse
+  if(m==46){ // Zoom In: acerca la base hasta 25x y la capa superior llega desde 25x.
+    return t<=.5?texture(tex,.5+(v-.5)/pow(25.,2.*t)):texture(over,.5+(v-.5)/pow(25.,2.-2.*t));
+  }
+  if(m==47){ // Zoom Out: la base se reduce a nada y la capa superior crece.
+    float s=t<.5?1.-2.*t:2.*t-1.; if(s<=0.) return vec4(0);
+    return t<.5?at(tex,.5+(v-.5)/s):at(over,.5+(v-.5)/s);
+  }
+  if(m==48||m==49){ // Rotate X, Rotate Y: media vuelta; a mitad de recorrido el plano queda de canto.
+    float ang=t<.5?t*3.14159:(1.-t)*3.14159;
+    vec2 q=tilt(S,t<.5?ang:-ang,m==48,4.);
+    return t<.5?at(tex,q):at(over,q);
+  }
+  if(m==50){ // Cube: gira 90 grados alrededor del eje horizontal; la base sube y la capa superior entra por abajo.
+    float th=t*1.5708, k=mix(1.,.547,sin(t*3.14159)), D=4.35;
+    vec3 E=vec3(0,0,D), dir=normalize(vec3(S/k,0)-E);
+    vec3 C=vec3(0,0,-1); float c=cos(th), sn=sin(th);
+    mat3 R=mat3(1,0,0, 0,c,-sn, 0,sn,c); // columnas: y'=y c + z s; z'=-y s + z c
+    vec4 res4=vec4(0); float best=1e9;
+    for(int f=0;f<2;f++){
+      vec3 c0=f==0?vec3(0,0,1):vec3(0,-1,0), U=vec3(1,0,0), V=f==0?vec3(0,1,0):vec3(0,0,1);
+      vec3 P=C+R*c0, Uw=R*U, Vw=R*V, N=cross(Uw,Vw);
+      if(N.z<=1e-4) continue;
+      float l=dot(P-E,N)/dot(dir,N); if(l<=0.||l>=best) continue;
+      vec3 h=E+dir*l-P; vec2 xy=vec2(dot(h,Uw),dot(h,Vw));
+      if(abs(xy.x)>1.||abs(xy.y)>1.) continue;
+      best=l; vec2 q=vec2(xy.x*.5+.5,.5-xy.y*.5);
+      res4=f==0?texture(tex,q):texture(over,q);
+    }
+    return res4;
+  }
+  if(m==51){ // Side by Side: a mitad de recorrido, capa superior a la izquierda y base a la derecha, cada una al 48.7 %.
+    vec2 P=vec2(.2435,.243), L=vec2(.2497,.493), Rr=vec2(.7497,.493);
+    vec2 h=t<=.5?mix(vec2(.5),P,2.*t):mix(P,vec2(.5),2.*t-1.);
+    vec2 ca=t<=.5?mix(vec2(.5),Rr,2.*t):mix(Rr,vec2(1.6,.5),2.*t-1.);
+    vec2 cb=t<=.5?mix(vec2(-.6,.5),L,2.*t):mix(L,vec2(.5),2.*t-1.);
+    vec2 ha=t<=.5?h:P, hb=t<=.5?P:h;
+    return over4(rect(tex,v,ca,ha),rect(over,v,cb,hb));
+  }
+  if(m==52){ // PiP: la capa superior, con alfa igual al avance, en un recuadro arriba a la derecha; luego ocupa todo.
+    vec2 C=vec2(.825,.1986), H=vec2(.15,.1486);
+    vec4 r=t<=.5?rect(over,v,C,H):rect(over,v,mix(C,vec2(.5),2.*t-1.),mix(H,vec2(.5),2.*t-1.));
+    r.a*=t;
+    return over4(a,r);
+  }
+  if(m==53){ // Tile: la imagen se repite en horizontal, 4 copias a mitad de recorrido.
+    float n=t<=.5?1.+6.*t:1.+6.*(1.-t); vec2 q=vec2(fract(v.x*n),v.y);
+    return t<=.5?texture(tex,q):texture(over,q);
+  }
+  if(m==54) return v.y<t?b:a; // Parts
+  if(m==55){ // Multi Task: dos paneles, base a la izquierda y capa superior a la derecha (aproximado).
+    vec2 h=vec2(.245,.33)*(1.+(1.-tri)); vec2 ca=mix(vec2(.25,.5),vec2(.5),1.-tri), cb=ca;
+    cb.x=1.-ca.x;
+    return t<=.5?over4(rect(over,v,cb,h*tri+vec2(1e-4)),rect(tex,v,ca,mix(vec2(.5),vec2(.245,.33),2.*t))):over4(rect(tex,v,ca,h*tri+vec2(1e-4)),rect(over,v,cb,mix(vec2(.245,.33),vec2(.5),2.*t-1.)));
+  }
+  if(m==56) return fract(beat)<t?b:a; // TimeSwitcher: alterna al ritmo, la opacidad decide cuánto del pulso muestra la capa superior.
+  if(m==57){ // JitterBug: salta entre capas cuadro a cuadro con un temblor.
+    float r=hash(vec2(floor(time*15.),3.)); vec2 j=(vec2(hash(vec2(r,1.)),hash(vec2(r,2.)))-.5)*.02*tri;
+    return r<t?texture(over,v+j):texture(tex,v+j);
+  }
+  if(m==58){ // Twitch: tiembla y se apaga hacia la mitad; la capa superior vuelve igual.
+    float k=t<.5?2.*t:2.-2.*t; float r=hash(vec2(floor(time*20.),floor(v.y*40.)));
+    vec2 q=v+vec2((r-.5)*.1*k,0.); vec4 c=t<.5?at(tex,q):at(over,q);
+    return c*(1.-k);
+  }
   return b;
 }`;

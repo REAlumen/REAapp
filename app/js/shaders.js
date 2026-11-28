@@ -72,6 +72,13 @@ vec3 blendBase(int m, vec3 a, vec3 b){
   if(m==17) return max(1.-(1.-a)/max(b,vec3(1e-4)),vec3(0));
   return b;
 }
+// 50 Distance: sin fórmula cerrada identificada. Tabla 17x17 de f(base, capa superior) medida en gris contra la app
+// de referencia (parity/oracle/blend-lut.json, NDI invertido) e interpolada; se aplica por canal, sin verificar en color.
+const float DIST[289]=float[289](.00,.00,.00,.00,.00,.00,.00,.00,.00,.00,.00,.00,.00,.00,.00,.00,.00,.05,.06,.07,.08,.10,.10,.13,.15,.16,.18,.21,.24,.27,.30,.33,.38,.40,.12,.12,.13,.14,.16,.17,.20,.23,.25,.28,.32,.35,.39,.45,.48,.52,.57,.19,.17,.17,.19,.20,.23,.26,.29,.31,.35,.39,.44,.48,.53,.58,.63,.68,.25,.22,.22,.23,.25,.27,.30,.34,.38,.41,.45,.50,.55,.61,.66,.71,.77,.31,.27,.25,.26,.29,.31,.35,.37,.41,.45,.50,.56,.62,.67,.72,.78,.86,.36,.29,.28,.30,.32,.35,.37,.41,.45,.49,.55,.60,.65,.72,.77,.85,.94,.42,.34,.34,.34,.36,.37,.40,.44,.48,.52,.57,.63,.70,.76,.82,.89,1.00,.49,.39,.37,.36,.38,.39,.42,.46,.50,.55,.60,.66,.71,.78,.84,.92,1.00,.55,.43,.41,.39,.40,.42,.44,.48,.52,.56,.62,.67,.73,.81,.88,.94,1.00,.62,.47,.41,.42,.42,.42,.45,.49,.52,.56,.63,.68,.74,.81,.88,.94,1.00,.68,.50,.45,.42,.43,.44,.46,.49,.54,.57,.63,.69,.75,.81,.88,.94,1.00,.74,.55,.48,.45,.44,.45,.47,.49,.54,.57,.63,.69,.75,.81,.88,.94,1.00,.80,.57,.50,.47,.46,.45,.47,.49,.54,.56,.63,.69,.75,.81,.88,.94,1.00,.87,.61,.53,.48,.46,.45,.47,.49,.52,.56,.63,.69,.75,.81,.88,.94,1.00,.93,.63,.54,.49,.46,.45,.46,.49,.52,.56,.63,.69,.75,.81,.88,.94,1.00,.98,.67,.56,.50,.47,.45,.45,.47,.50,.56,.63,.69,.75,.81,.88,.94,1.00);
+float distF(float a, float b){
+  vec2 q=clamp(vec2(a,b),0.,1.)*16.; vec2 i=min(floor(q),vec2(15.)); vec2 f=q-i; int k=int(i.y)*17+int(i.x);
+  return mix(mix(DIST[k],DIST[k+1],f.x),mix(DIST[k+17],DIST[k+18],f.x),f.y);
+}
 // Los modos "50 ..." quedan a medio camino entre la base y el modo completo.
 vec3 blendFn(int m, vec3 a, vec3 b){
   if(m<18) return blendBase(m,a,b);
@@ -80,7 +87,7 @@ vec3 blendFn(int m, vec3 a, vec3 b){
   if(m==20) return (a+blendBase(6,a,b))*.5;
   if(m==21) return (a+blendBase(17,a,b))*.5;
   if(m==22) return (a+blendBase(5,a,b))*.5;
-  if(m==23) return (a+b)*.5; // 50 Distance: aproximado, la fórmula exacta sigue sin identificar.
+  if(m==23) return (a+vec3(distF(a.r,b.r),distF(a.g,b.g),distF(a.b,b.b)))*.5; // 50 Distance
   if(m==24) return (a+blendBase(16,a,b))*.5;
   if(m==25) return (a+blendBase(2,a,b))*.5;
   if(m==26) return (a+blendBase(4,a,b))*.5;
@@ -106,6 +113,13 @@ vec2 tilt(vec2 s, float ang, bool aroundX, float D){
   return vec2(r.x*.5+.5,.5-r.y*.5);
 }
 vec4 rect(sampler2D s, vec2 v, vec2 c, vec2 h){return at(s,(v-c)/(2.*h)+.5);}
+// Cuadrilátero entre xr.x y xr.y con bordes superior e inferior lineales; ur y vr son el tramo de textura que muestra.
+vec4 quad(sampler2D s, vec2 v, vec2 xr, vec2 tp, vec2 bt, vec2 ur, vec2 vr){
+  if(v.x<xr.x||v.x>xr.y||xr.y<=xr.x) return vec4(0);
+  float k=(v.x-xr.x)/(xr.y-xr.x), top=mix(tp.x,tp.y,k), bot=mix(bt.x,bt.y,k);
+  if(v.y<top||v.y>bot) return vec4(0);
+  return texture(s,vec2(mix(ur.x,ur.y,k),mix(vr.x,vr.y,(v.y-top)/(bot-top))));
+}
 vec4 over4(vec4 base, vec4 top){return vec4(mix(base.rgb,top.rgb,top.a),max(base.a,top.a));}
 vec4 transition(int m, vec2 v, float t){
   vec4 a=texture(tex,v), b=texture(over,v);
@@ -177,10 +191,20 @@ vec4 transition(int m, vec2 v, float t){
     return t<=.5?texture(tex,q):texture(over,q);
   }
   if(m==54) return v.y<t?b:a; // Parts
-  if(m==55){ // Multi Task: dos paneles, base a la izquierda y capa superior a la derecha (aproximado).
-    vec2 h=vec2(.245,.33)*(1.+(1.-tri)); vec2 ca=mix(vec2(.25,.5),vec2(.5),1.-tri), cb=ca;
-    cb.x=1.-ca.x;
-    return t<=.5?over4(rect(over,v,cb,h*tri+vec2(1e-4)),rect(tex,v,ca,mix(vec2(.5),vec2(.245,.33),2.*t))):over4(rect(tex,v,ca,h*tri+vec2(1e-4)),rect(over,v,cb,mix(vec2(.245,.33),vec2(.5),2.*t-1.)));
+  if(m==55){ // Multi Task: a mitad de recorrido, dos paneles en ligera perspectiva (medidos en la captura a 0.5):
+    // base a la izquierda (franja u .204-.769) y capa superior a la derecha (v 0-.77). Entra y sale por los lados.
+    vec2 F0=vec2(0,1), FT=vec2(0), FB=vec2(1);
+    vec2 Ax=vec2(0,.495), At=vec2(.163,.188), Ab=vec2(.836,.811), Au=vec2(.204,.769), Av=vec2(0,1);
+    vec2 Bx=vec2(.505,1), Bt=vec2(.188,.163), Bb=vec2(.811,.836), Bu=vec2(.204,.769), Bv=vec2(0,.77);
+    vec4 pa, pb;
+    if(t<=.5){ float s=2.*t;
+      pa=quad(tex,v,mix(F0,Ax,s),mix(FT,At,s),mix(FB,Ab,s),mix(F0,Au,s),mix(F0,Av,s));
+      pb=quad(over,v,mix(Bx+.6,Bx,s),Bt,Bb,Bu,Bv);
+    } else { float s=2.*t-1.;
+      pa=quad(tex,v,mix(Ax,Ax-.6,s),At,Ab,Au,Av);
+      pb=quad(over,v,mix(Bx,F0,s),mix(Bt,FT,s),mix(Bb,FB,s),mix(Bu,F0,s),mix(Bv,F0,s));
+    }
+    return over4(pa,pb);
   }
   if(m==56) return fract(beat)<t?b:a; // TimeSwitcher: alterna al ritmo, la opacidad decide cuánto del pulso muestra la capa superior.
   if(m==57){ // JitterBug: salta entre capas cuadro a cuadro con un temblor.

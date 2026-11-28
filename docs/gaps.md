@@ -6,8 +6,9 @@ Leer antes de elegir trabajo. Las cifras están en `target-app-parity.md`.
 Cada colaborador lo ejecuta con su propia copia de la app de referencia, indicada en `local/reference.json`, sobre una composición de prueba vacía llamada `PrismaOracle`; las capturas no se publican. `tools/oracle-capture.mjs` captura la salida real por NDI y `npm run selftest` con `REALUMEN_ORACLE_DIR` la compara con REAlumen.
 - Mezclas: 58 de 59 identificadores traducidos en `parity/blend-ids.json`. Falta `Zoom Out`.
 - Medido: la opacidad de capa funciona como crossfade (0 base, 0.5 mezcla completa, 1 capa superior) salvo en Alpha.
-- Los 59 modos están implementados. Contra la rejilla 17×17 a opacidad 0.5, 50 coinciden (error medio ≤ 3 niveles).
-- No coinciden todavía: `50 Distance` (fórmula sin identificar, error 23.5), `Multi Task` (paneles 3D aproximados, error 21.7) y `50 Mask` (error 32.2; la mezcla da el color y el alfa medidos, pero la salida premultiplica el alfa sobre negro y la app de referencia lo envía aparte).
+- Los 59 modos están implementados. Contra la rejilla 17×17 a opacidad 0.5, los 53 comparables coinciden (error medio ≤ 3 niveles). La referencia se compone sobre negro con el alfa de su captura, como se vería en pantalla.
+- `50 Distance` usa una tabla medida en gris en lugar de una fórmula: falta verificarlo con color.
+- `Multi Task` reproduce la geometría medida a 0.5 (dos paneles en ligera perspectiva), no un modelo 3D.
 - Aleatorios o temporales, solo medidos y no comparables con una sola captura: `Static`, `Noisy`, `Dissolve`, `TimeSwitcher`, `JitterBug` y `Twitch`.
 - En las transiciones solo se ha observado el punto 0.5; el recorrido entre 0 y 1 es interpolación propia. Hay que capturar 0.25 y 0.75.
 - Sin medir: `50 Add` (no aparece en la lista de modos de la API) y el identificador `.avc` de `Zoom Out`.

@@ -326,12 +326,39 @@ export async function run(options = {}) {
     await sleep(600);
     const results = {};
     const { BLEND_MODES, UNSTABLE_BLENDS } = await import('./model.js');
+    // La app de referencia envía el alfa aparte por NDI; en pantalla se ve sobre negro, como la salida de REAlumen.
+    // Se lee el alfa de la captura completa del modo y la referencia se compone sobre negro antes de comparar.
+    const alphaGrid = (mode) => new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => { try {
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth; c.height = img.naturalHeight;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(img, 0, 0);
+        const n = lut.grid;
+        const out = [];
+        for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+          // 8 píxeles hacia dentro: en Meta Mix las 5 últimas filas de la captura traen alfa 62 por el filtrado del borde.
+          const px = Math.min(c.width - 9, Math.max(8, Math.round((i / (n - 1)) * (c.width - 1))));
+          const py = Math.min(c.height - 9, Math.max(8, Math.round((j / (n - 1)) * (c.height - 1))));
+          out.push(g.getImageData(px, py, 1, 1).data[3]);
+        }
+        resolve(out);
+      } catch { resolve(null); } };
+      img.onerror = () => resolve(null);
+      img.src = `app://media/${encodeURIComponent(`${options.oracleDir}/mode-${mode.replace(/[^A-Za-z0-9]/g, '_')}.png`)}`;
+    });
     const compare = async (label, mode, opacity, table) => {
+      const alpha = opacity === lut.opacity ? await alphaGrid(mode) : null;
+      if (alpha) table = table.map((px, k) => px.map((v) => (v * alpha[k]) / 255));
       l2.blend = mode;
       l2.opacity = opacity;
-      await sleep(80);
+      // Con 80 ms, si la app iba lenta se leía a veces el cuadro del modo anterior (Meta Mix fallaba al azar).
+      await sleep(250);
       let sum = 0;
       let max = 0;
+      let worst = '';
       const n = lut.grid;
       for (let j = 0; j < n; j++) {
         for (let i = 0; i < n; i++) {
@@ -342,12 +369,12 @@ export async function run(options = {}) {
           for (let c = 0; c < 3; c++) {
             const d = Math.abs(throughNdi(px[c]) - ref[c]);
             sum += d;
-            if (d > max) max = Math.round(d);
+            if (d > max) { max = Math.round(d); worst = `i${i} j${j} canal${c}: REAlumen ${px[c]}, referencia ${Math.round(ref[c])}`; }
           }
         }
       }
       const mean = sum / (n * n * 3);
-      results[label] = { mean: Number(mean.toFixed(2)), max };
+      results[label] = { mean: Number(mean.toFixed(2)), max, worst };
       const detail = `error medio ${mean.toFixed(2)}, máximo ${max} (niveles 0-255)`;
       if (UNSTABLE_BLENDS.includes(mode)) check(`Mezcla aleatoria o temporal, solo se mide: ${label}`, true, detail);
       else check(`Mezcla igual que la app de referencia: ${label}`, mean <= 3, detail);

@@ -82,7 +82,16 @@ export function newSlice(n, w, h, x = 0, y = 0, sw = w, sh = h) {
     opacity: 1, brightness: 0, contrast: 0, r: 0, g: 0, b: 0, flipX: false, flipY: false, isKey: false, blackBg: false,
     edge: { enabled: false, left: 0, right: 0, top: 0, bottom: 0, gamma: 1.8 },
     inputMasks: [],
+    // Fuente del slice: la composición o una capa directa. Con una capa, inputBypassSolo decide
+    // si el slice respeta el bypass y el solo de esa capa.
+    inputSource: { type: 'composition' }, inputBypassSolo: true,
   };
+}
+
+// La capa que usa un slice como fuente, o null si usa la composición o la capa ya no existe.
+export function sliceLayer(comp, slice) {
+  if (slice.inputSource?.type !== 'layer') return null;
+  return comp.layers.find((l) => l.id === slice.inputSource.layer) || null;
 }
 
 // Slice de forma libre: cada punto de salida corresponde a un punto de entrada.
@@ -150,6 +159,8 @@ export function migrateComposition(comp) {
     screen.masks = screen.masks.filter((m) => m.stage !== 'input');
     for (const s of screen.slices) {
       s.inputMasks ??= shared.map((m) => ({ ...JSON.parse(JSON.stringify(m)), id: uid() }));
+      s.inputSource ??= { type: 'composition' };
+      s.inputBypassSolo ??= true;
       if (s.subdivX === undefined) {
         s.contrast = (s.contrast ?? 1) - 1;
         s.r = (s.r ?? 1) - 1;
@@ -195,6 +206,14 @@ export function findClip(comp, clipId) {
     }
   }
   return null;
+}
+
+// El clip que suena en una capa, solo si está en una celda de esa misma capa. Un clip movido
+// a otra capa no puede seguir sonando, invisible, en la de origen.
+export function ownActiveClip(comp, layer) {
+  if (!layer.activeClip) return null;
+  const found = findClip(comp, layer.activeClip);
+  return found && found.layerId === layer.id ? found.clip : null;
 }
 
 export function sourceFromPath(path) {

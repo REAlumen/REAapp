@@ -194,6 +194,16 @@ async function runSelftest() {
   await new Promise((r) => wc.once('did-finish-load', r));
   const shot = async (name) => fs.writeFileSync(path.join(out, name), (await wc.capturePage()).toPNG());
   ipcMain.handle('selftest-shot', (_e, name) => shot(name));
+  // Receptor NDI independiente de la app (SDK oficial, como en las capturas de la app de referencia):
+  // un error de orientación que la app cometa al enviar y al recibir no se compensa aquí. Corre en un
+  // Node aparte porque koffi.view no está permitido dentro de Electron.
+  ipcMain.handle('selftest-ndi-pixels', (_e, match, points) => new Promise((resolve, reject) => {
+    const script = path.join(__dirname, 'tools', 'ndi-pixels.mjs');
+    require('child_process').execFile('node', [script, match, JSON.stringify(points)], { timeout: 30000 }, (err, stdout, stderr) => {
+      if (err) reject(new Error(`${err.message} ${stderr}`));
+      else resolve(JSON.parse(stdout.trim().split('\n').pop()));
+    });
+  }));
   ipcMain.handle('selftest-write', (_e, name, bytes) => {
     const p = path.join(out, name);
     fs.writeFileSync(p, Buffer.from(bytes));
@@ -206,6 +216,19 @@ async function runSelftest() {
     localChecks: readLocalChecks(),
   });
   const result = await wc.executeJavaScript(`import("app://local/js/selftest.js").then((m) => m.run(${options}))`);
+  const gpu = await gpuState();
+  const hybrid = gpu.devices.some((d) => d.dedicated) && gpu.devices.some((d) => !d.dedicated);
+  if (hybrid && gpu.choice !== 'auto') {
+    const active = gpu.devices.find((d) => d.active);
+    const wantDedicated = gpu.choice === 'high-performance';
+    result.checks.push({
+      name: `la preferencia de tarjeta gráfica (${gpu.choice}) elige la tarjeta ${wantDedicated ? 'dedicada' : 'integrada'}`,
+      ok: !!active && active.dedicated === wantDedicated,
+      detail: gpu.devices.map((d) => `${d.vendor}${d.active ? ' (activa)' : ''}`).join(', '),
+    });
+    result.total = result.checks.length;
+    result.failed = result.checks.filter((c) => !c.ok).length;
+  }
   fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result, null, 2));
   app.exit(result.failed === 0 ? 0 : 1);
@@ -217,6 +240,62 @@ if (process.argv.includes('--selftest')) {
   app.commandLine.appendSwitch('use-fake-device-for-media-stream');
   app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 }
+
+// Una sola copia abierta: dos copias se pisan el autoguardado. Abrir otra trae al frente la primera.
+// La prueba automática usa su propio perfil, así que puede correr con la app abierta.
+if (!process.argv.includes('--selftest') && !app.requestSingleInstanceLock()) app.exit(0);
+app.on('second-instance', () => {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+});
+
+// Tarjeta gráfica: Chromium la elige al arrancar, así que cambiarla pide reiniciar la app.
+const GPU_SWITCHES = { 'high-performance': 'force_high_performance_gpu', 'low-power': 'force_low_power_gpu', auto: null };
+const GPU_VENDORS = { 0x10de: 'NVIDIA', 0x1002: 'AMD', 0x8086: 'Intel' };
+// Las tarjetas Intel cuentan como integradas; las NVIDIA y AMD, como dedicadas.
+const prefsPath = () => path.join(app.getPath('userData'), 'preferences.json');
+
+function readPrefs() {
+  try {
+    return JSON.parse(fs.readFileSync(prefsPath(), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+const gpuChoice = Object.hasOwn(GPU_SWITCHES, readPrefs().gpu) ? readPrefs().gpu : 'high-performance';
+if (GPU_SWITCHES[gpuChoice]) app.commandLine.appendSwitch(GPU_SWITCHES[gpuChoice]);
+
+// Solo 'complete' marca la tarjeta activa. Se omite el controlador genérico de Windows y las
+// entradas repetidas de una misma tarjeta.
+async function gpuState() {
+  const info = await app.getGPUInfo('complete');
+  const devices = [];
+  for (const d of info.gpuDevice || []) {
+    if (d.vendorId === 0x1414) continue;
+    const vendor = GPU_VENDORS[d.vendorId] || `0x${d.vendorId.toString(16)}`;
+    const name = d.deviceString || '';
+    const known = devices.find((x) => x.vendor === vendor && x.name === name);
+    if (known) {
+      known.active ||= !!d.active;
+      continue;
+    }
+    devices.push({ vendor, name, active: !!d.active, dedicated: d.vendorId === 0x10de || d.vendorId === 0x1002 });
+  }
+  return { choice: gpuChoice, devices };
+}
+
+ipcMain.handle('gpu-state', () => gpuState());
+ipcMain.handle('gpu-choose', (_e, choice) => {
+  if (!Object.hasOwn(GPU_SWITCHES, choice)) return false;
+  fs.writeFileSync(prefsPath(), JSON.stringify({ ...readPrefs(), gpu: choice }, null, 2), 'utf8');
+  return true;
+});
+ipcMain.handle('relaunch', () => {
+  app.relaunch();
+  app.exit(0);
+});
 
 app.whenReady().then(() => {
   protocol.handle('app', handleProtocol);

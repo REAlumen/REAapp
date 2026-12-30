@@ -106,6 +106,7 @@ export class OutputRenderer {
     }
     this.maskLoc = { mask: gl.getUniformLocation(this.maskProg, 'mask'), opacity: gl.getUniformLocation(this.maskProg, 'opacity') };
     this.compTex = this.newTex();
+    this.layerTextures = new Map();
     // Blanco de 1 píxel: un slice sin máscara de entrada se ve completo.
     this.noMaskTex = this.newTex();
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
@@ -168,8 +169,27 @@ export class OutputRenderer {
     this.masksDirty = false;
   }
 
-  render(source) {
+  // `taps` trae la imagen de cada capa que un slice usa como fuente (ver Engine.tapLayer).
+  render(source, taps = new Map()) {
     const { gl, screen, comp, canvas, loc } = this;
+    const uploaded = new Map();
+    const layerTex = (id) => {
+      if (uploaded.has(id)) return uploaded.get(id);
+      const tap = taps.get(id);
+      let tex = null;
+      if (tap) {
+        tex = this.layerTextures.get(id);
+        if (!tex) {
+          tex = this.newTex();
+          this.layerTextures.set(id, tex);
+        }
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tap.canvas);
+      }
+      uploaded.set(id, tex);
+      return tex;
+    };
     if (canvas.width !== screen.width || canvas.height !== screen.height) {
       canvas.width = screen.width;
       canvas.height = screen.height;
@@ -179,6 +199,8 @@ export class OutputRenderer {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
+    // Pantalla desactivada: sale en negro a su ventana y a NDI, con el editor abierto o cerrado.
+    if (screen.enabled === false) return;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.compTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
@@ -223,6 +245,15 @@ export class OutputRenderer {
         continue;
       }
       if (anySolo && !s.solo) continue;
+      let input = this.compTex;
+      if (s.inputSource?.type === 'layer') {
+        const id = s.inputSource.layer;
+        input = layerTex(id);
+        // Sin imagen de la capa (borrada o aún sin cuadro) o capa apagada por bypass/solo: nada.
+        if (!input || (s.inputBypassSolo !== false && !taps.get(id).visible)) continue;
+      }
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, input);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, (s.inputMasks?.length && this.maskTextures.get(s.id)) || this.noMaskTex);
       let mesh = this.meshes.get(s.id);
@@ -250,6 +281,12 @@ export class OutputRenderer {
       gl.drawArrays(gl.TRIANGLES, 0, mesh.length / 6);
     }
     gl.disable(gl.BLEND);
+    for (const [id, tex] of this.layerTextures) {
+      if (!uploaded.has(id)) {
+        gl.deleteTexture(tex);
+        this.layerTextures.delete(id);
+      }
+    }
   }
 
   dispose() {
@@ -261,6 +298,7 @@ export class OutputRenderer {
 export class OutputManager {
   constructor(sourceCanvas, ndi) {
     this.source = sourceCanvas;
+    this.layerTaps = new Map();
     this.ndi = ndi;
     this.renderers = new Map();
     this.windows = new Map();
@@ -365,9 +403,8 @@ export class OutputManager {
       if (w && w.win.closed) { this.windows.delete(screen.id); screen.device = { type: 'virtual' }; this.onWindowClosed?.(); continue; }
       const toNdi = screen.device.type === 'ndi' && this.ndi?.available;
       if (!w && !toNdi && !this.previewActive) continue;
-      if (screen.enabled === false && !this.previewActive) continue;
       const r = this.renderer(screen);
-      r.render(this.source);
+      r.render(this.source, this.layerTaps);
       if (toNdi) {
         let sender = this.senders.get(screen.id);
         if (!sender) {

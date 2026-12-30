@@ -17,6 +17,7 @@ class App {
     this.engine.previewCtx = document.getElementById('preview').getContext('2d', { alpha: false, willReadFrequently: false });
     this.engine.resize();
     this.outputs = new OutputManager(canvas, this.ndi);
+    this.outputs.layerTaps = this.engine.layerTaps;
     this.outputs.setComposition(this.comp);
     this.outputs.onWindowClosed = () => {
       if (!this.advanced.root.hidden) this.advanced.renderPanels();

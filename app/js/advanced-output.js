@@ -502,13 +502,14 @@ export class AdvancedOutput {
       h('div', { class: 'aofield wide' }, h('label', {}, 'Dispositivo'), select(this.deviceOptions(), this.deviceValue(screen), (v) => this.setDevice(screen, v), 'Dispositivo de salida')),
     );
     if (screen.device.type === 'ndi') {
-      const status = this.app.ndi.output(screen.id);
+      // El estado cambia solo (al publicarse o al fallar): el bucle del editor lo mantiene al día.
+      const statusEl = h('div', { class: 'hint' }, this.ndiStatusText(screen));
+      this.ndiStatus = { el: statusEl, screen };
       out.push(
         h('div', { class: 'aofield wide' }, h('label', {}, 'Nombre NDI'), h('input', { type: 'text', maxLength: 240, value: screen.device.name || screen.name, 'aria-label': 'Nombre NDI', onChange: (e) => this.edit(() => { screen.device.name = e.target.value.trim() || screen.name; }) })),
         h('div', { class: 'aofield wide' }, h('label', {}, 'Cuadros/s'), select([[25, '25'], [30, '30'], [50, '50'], [60, '60']], screen.device.fps || 30, (v) => this.edit(() => { screen.device.fps = Number(v); }), 'Cuadros por segundo NDI')),
-        h('div', { class: 'hint' }, this.app.ndi.available ? `En la red como: ${status.publishedName || 'iniciando…'}` : `⚠ ${this.app.ndi.error}`),
+        statusEl,
       );
-      if (status.error) out.push(h('div', { class: 'error' }, `⚠ ${status.error}`));
     }
     out.push(
       stepper('Ancho', () => screen.width, (v) => this.edit(() => this.resizeScreen(screen, Math.max(16, Math.round(v)), screen.height)), { min: 16 }),
@@ -547,6 +548,7 @@ export class AdvancedOutput {
     const out = [h('div', { class: 'ao-head' }, multiple ? 'Varios seleccionados' : first.name)];
     out.push(h('div', { class: 'aofield wide' }, h('label', {}, 'Nombre'), h('input', { type: 'text', value: first.name, 'aria-label': 'Nombre', onChange: (e) => this.edit(() => { first.name = e.target.value; }) })));
     if (first.points) return [...out, ...this.maskFields(first)];
+    out.push(...this.sourceFields(slices));
     if (this.editMode === 'transform') out.push(...this.geometryFields(items));
     if (this.stageMode === 'input') {
       if (!multiple) {
@@ -587,6 +589,31 @@ export class AdvancedOutput {
         stepper('Subdiv. X', () => first.subdivX || 0, (v) => this.edit(() => setSubdivisions(first, v, first.subdivY || 0)), { min: 0, max: 32 }),
         stepper('Subdiv. Y', () => first.subdivY || 0, (v) => this.edit(() => setSubdivisions(first, first.subdivX || 0, v)), { min: 0, max: 32 }),
       );
+    }
+    return out;
+  }
+
+  // Fuente del slice: la composición o una capa directa, sin pasar por la composición.
+  sourceFields(slices) {
+    const { comp } = this.app;
+    const valueOf = (s) => (s.inputSource?.type === 'layer' ? s.inputSource.layer : 'composition');
+    const value = slices.every((s) => valueOf(s) === valueOf(slices[0])) ? valueOf(slices[0]) : '';
+    const options = [['composition', 'Composición'], ...comp.layers.map((l) => [l.id, l.name])];
+    if (!value) options.unshift(['', 'Varias']);
+    else if (!options.some(([v]) => v === value)) options.push([value, '(capa borrada)']);
+    const choose = (v) => {
+      if (!v) return;
+      this.edit(() => {
+        for (const s of slices) s.inputSource = v === 'composition' ? { type: 'composition' } : { type: 'layer', layer: v };
+      });
+    };
+    const out = [h('div', { class: 'aofield wide' }, h('label', {}, 'Fuente'), select(options, value, choose, 'Fuente del slice'))];
+    if (slices.some((s) => s.inputSource?.type === 'layer')) {
+      out.push(h('div', { class: 'fieldrow', title: 'Apagado, el slice muestra la capa aunque esté en bypass o fuera del solo: sirve para deformar una capa en la salida sin que aparezca en la composición.' },
+        h('label', {}, h('input', {
+          type: 'checkbox', checked: slices.every((s) => s.inputBypassSolo !== false),
+          onChange: (e) => this.edit(() => { for (const s of slices) s.inputBypassSolo = e.target.checked; }),
+        }), ' Seguir bypass y solo de la capa')));
     }
     return out;
   }
@@ -991,10 +1018,22 @@ export class AdvancedOutput {
     }
   }
 
+  ndiStatusText(screen) {
+    if (!this.app.ndi.available) return `⚠ ${this.app.ndi.error}`;
+    const status = this.app.ndi.output(screen.id);
+    if (status.error) return `⚠ ${status.error}`;
+    return status.publishedName ? `En la red como: ${status.publishedName} · ${status.wireFps || 0} cuadros/s` : 'En la red como: iniciando…';
+  }
+
   startLoop() {
     const loop = () => {
       if (this.root.hidden) return;
       try {
+        const live = this.ndiStatus;
+        if (live?.el.isConnected) {
+          const text = this.ndiStatusText(live.screen);
+          if (live.el.textContent !== text) live.el.textContent = text;
+        }
         this.drawStage();
       } catch (err) {
         console.error(err);
@@ -1026,7 +1065,11 @@ export class AdvancedOutput {
     const sy = (y) => y * zoom + panY;
     ctx.fillStyle = '#2b2d33';
     ctx.fillRect(0, 0, cw, ch);
-    const source = this.stageMode === 'input' ? this.app.engine.canvas : this.app.outputs.renderers.get(screen.id)?.canvas;
+    // En Entrada, un slice seleccionado que usa una capa muestra esa capa en vez de la composición.
+    const picked = this.selection.length === 1 && !this.selection[0].points ? this.selection[0] : null;
+    const tap = picked?.inputSource?.type === 'layer' ? this.app.engine.layerTaps.get(picked.inputSource.layer) : null;
+    const input = tap ? tap.canvas : this.app.engine.canvas;
+    const source = this.stageMode === 'input' ? input : this.app.outputs.renderers.get(screen.id)?.canvas;
     ctx.fillStyle = '#000';
     ctx.fillRect(panX, panY, w * zoom, hh * zoom);
     if (source) ctx.drawImage(source, panX, panY, w * zoom, hh * zoom);

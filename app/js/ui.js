@@ -1,4 +1,4 @@
-import { BLEND_MODES, clipKey, findClip, getClip, isStill, layerOpacity, newClip, newComposition, newLayer, setClip, sourceFromPath, toDb, uid } from './model.js';
+import { BLEND_MODES, clipKey, findClip, getClip, isStill, layerOpacity, newClip, newComposition, newLayer, ownActiveClip, setClip, sourceFromPath, toDb, uid } from './model.js';
 import { EFFECTS, GENERATORS } from './shaders.js';
 import { parseAvc } from './avc-import.js';
 import {
@@ -136,6 +136,7 @@ export class UI {
         row('Preferencias de pantalla del sistema', closeAnd(async () => {
           if (!(await window.native.openDisplaySettings())) window.alert('No se pudo abrir el panel de pantallas de este sistema. Ábrelo desde su configuración.');
         })),
+        row('Tarjeta gráfica…', closeAnd(() => this.gpuSettings())),
         h('hr', {}),
         row('Tarjeta de prueba', closeAnd(() => {
           const on = !comp.screens.every((s) => s.testPattern);
@@ -162,6 +163,7 @@ export class UI {
       if (this.sel.clip === clip.id) this.sel.clip = null;
     }
     if (this.sel.slot) this.sel.slot = null;
+    this.stopStrayClips();
     this.sel.column = this.selectedColumn();
     if (!comp.layers.some((l) => l.id === this.sel.layer)) this.sel.layer = comp.layers[0].id;
     this.renderProps();
@@ -212,6 +214,36 @@ export class UI {
         }
         app.autosave();
         this.renderAll();
+        return true;
+      },
+    });
+  }
+
+  // La tarjeta se elige al arrancar: el cambio se guarda y pide reiniciar.
+  async gpuSettings() {
+    const { app } = this;
+    const state = await window.native.gpuState();
+    let choice = state.choice;
+    const options = [
+      ['high-performance', 'Alto rendimiento (tarjeta dedicada)'],
+      ['low-power', 'Ahorro de energía (tarjeta integrada)'],
+      ['auto', 'Automática (la decide el sistema)'],
+    ];
+    const cards = state.devices.map((d) => `${d.name || d.vendor}${d.active ? ' — en uso' : ''}`);
+    const row = (label, ...kids) => h('div', { class: 'dialog-row' }, h('label', {}, label), h('div', { class: 'dialog-field' }, kids));
+    dialog('Tarjeta gráfica', [
+      row('Usar', select(options, choice, (v) => { choice = v; }, 'Tarjeta gráfica')),
+      row('Detectadas', h('span', { class: 'hint' }, cards.join(' · ') || 'Sin información del sistema')),
+      row('', h('span', { class: 'hint' }, 'El cambio se aplica al reiniciar REAlumen.')),
+    ], {
+      onApply: () => {
+        if (choice === state.choice) return true;
+        window.native.gpuChoose(choice).then(async (saved) => {
+          if (!saved) return window.alert('No se pudo guardar la preferencia de tarjeta gráfica.');
+          if (!window.confirm('Preferencia guardada. ¿Reiniciar REAlumen ahora para usar la tarjeta elegida?')) return;
+          await window.native.autosaveWrite(app.serialize());
+          window.native.relaunch();
+        });
         return true;
       },
     });
@@ -453,6 +485,7 @@ export class UI {
       if (clip) {
         setClip(comp, from.layerId, from.column, existing);
         setClip(comp, layer.id, column, clip);
+        this.stopStrayClips();
       }
     } else if (fxName && existing) {
       existing.effects.push(this.newEffect(fxName));
@@ -473,6 +506,13 @@ export class UI {
       }
     }
     this.renderGrid();
+  }
+
+  // Desconecta las capas que siguen tocando un clip que ya no está en sus celdas.
+  stopStrayClips() {
+    for (const layer of this.comp.layers) {
+      if (layer.activeClip && !ownActiveClip(this.comp, layer)) this.engine.disconnect(layer);
+    }
   }
 
   clipFromLive(json) {

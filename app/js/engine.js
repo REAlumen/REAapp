@@ -1,4 +1,4 @@
-﻿import { BLEND_MODES, STILL_DURATION, audioLevels, autopilotColumn, getClip, isStill, layerOpacity } from './model.js';
+﻿import { BLEND_MODES, STILL_DURATION, audioLevels, autopilotColumn, getClip, isStill, layerOpacity, ownActiveClip } from './model.js';
 import { BLEND_GLSL, EFFECTS, GENERATORS, TRANSITION_START } from './shaders.js';
 import { frameAt, isDxvCodec, openMov, readPcmAudio } from './mov.js';
 
@@ -79,6 +79,8 @@ export class Engine {
     this.programs = new Map();
     this.runtimes = new Map();
     this.layerState = new Map();
+    // Imagen de cada capa que algún slice usa como fuente, para el renderer de salida.
+    this.layerTaps = new Map();
     this.pool = [];
     this.pending = [];
     this.time = 0;
@@ -111,10 +113,7 @@ export class Engine {
   }
 
   findActive(layer) {
-    for (const deck of this.comp.decks) {
-      for (const clip of Object.values(deck.clips)) if (clip.id === layer.activeClip) return clip;
-    }
-    return null;
+    return ownActiveClip(this.comp, layer);
   }
 
   resize() {
@@ -522,6 +521,29 @@ export class Engine {
     this.drawPreviewFromCanvas();
   }
 
+  // Copia la imagen de una capa, ya con sus efectos, al lienzo que leen los slices.
+  tapLayer(layer, tex, visible) {
+    const { comp } = this;
+    let tap = this.layerTaps.get(layer.id);
+    if (!tap) {
+      const canvas = document.createElement('canvas');
+      tap = { canvas, ctx: canvas.getContext('2d', { alpha: false }) };
+      this.layerTaps.set(layer.id, tap);
+    }
+    if (tap.canvas.width !== comp.width || tap.canvas.height !== comp.height) {
+      tap.canvas.width = comp.width;
+      tap.canvas.height = comp.height;
+    }
+    if (tex) {
+      this.use(this.program('copy', COPY), null, { tex, flip: 1, gain: 1 });
+      tap.ctx.drawImage(this.canvas, 0, 0);
+    } else {
+      tap.ctx.fillStyle = '#000';
+      tap.ctx.fillRect(0, 0, comp.width, comp.height);
+    }
+    tap.visible = visible;
+  }
+
   drawPreviewFromCanvas() {
     const c = this.previewCtx;
     if (!c) return;
@@ -801,6 +823,11 @@ export class Engine {
     this.clear(base, 1); // La composición parte de negro opaco.
     const anySolo = comp.layers.some((l) => l.solo);
     const x = comp.crossfader;
+    const tapped = new Set();
+    for (const screen of comp.screens) {
+      for (const s of screen.slices) if (s.inputSource?.type === 'layer') tapped.add(s.inputSource.layer);
+    }
+    for (const id of this.layerTaps.keys()) if (!tapped.has(id)) this.layerTaps.delete(id);
     for (const layer of comp.layers) {
       const st = this.state(layer);
       const sideGain = layer.side === 'A' ? Math.min(1, 1 - x) : layer.side === 'B' ? Math.min(1, 1 + x) : 1;
@@ -822,8 +849,12 @@ export class Engine {
           }
         }
       }
-      if (!tex) continue;
+      if (!tex) {
+        if (tapped.has(layer.id)) this.tapLayer(layer, null, visible);
+        continue;
+      }
       tex = this.applyEffects(tex, layer.effects);
+      if (tapped.has(layer.id)) this.tapLayer(layer, tex, visible);
       if (this.previewTarget?.kind === 'layer' && this.previewTarget.layer === layer) this.showPreview(tex);
       if (visible && gain > 0) {
         const next = this.acquire();

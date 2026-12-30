@@ -818,6 +818,216 @@ export async function run(options = {}) {
     await window.native.selftestShot('01-principal.png');
   });
 
+  await attempt('fuente de slice', async () => {
+    const screen = comp.screens[0];
+    const slice = screen.slices[0];
+    const w = comp.width;
+    const hh = comp.height;
+    const red = gen('Color Sólido', [1, 0, 0]);
+    const blue = gen('Color Sólido', [0, 0, 1]);
+    setClip(comp, l1.id, 5, red);
+    setClip(comp, l2.id, 5, blue);
+    engine.disconnect(l3);
+    for (const l of [l1, l2]) { l.bypass = false; l.solo = false; }
+    engine.trigger(l1, red);
+    engine.trigger(l2, blue);
+    screen.width = w; screen.height = hh;
+    screen.masks = [];
+    slice.input = rect(0, 0, w, hh);
+    slice.corners = rect(0, 0, w, hh);
+    slice.inputMasks = [];
+    app.outputs.invalidate(screen);
+    app.outputs.previewActive = true;
+    const r = app.outputs.renderer(screen);
+    const center = async () => {
+      await sleep(200);
+      const o = new Uint8Array(4);
+      r.gl.readPixels(w / 2, hh / 2, 1, 1, r.gl.RGBA, r.gl.UNSIGNED_BYTE, o);
+      return [...o];
+    };
+    slice.inputSource = { type: 'composition' };
+    const fromComp = await center();
+    check('un slice con fuente Composición muestra la mezcla de las capas', fromComp[2] > 240, fromComp);
+    slice.inputSource = { type: 'layer', layer: l1.id };
+    slice.inputBypassSolo = true;
+    const fromLayer = await center();
+    check('un slice con fuente de capa muestra solo esa capa', fromLayer[0] > 240 && fromLayer[2] < 10, fromLayer);
+    l1.bypass = true;
+    const followed = await center();
+    check('si sigue el bypass de su capa, el slice se apaga con ella', followed[0] < 5 && followed[2] < 5, followed);
+    slice.inputBypassSolo = false;
+    const ignored = await center();
+    check('si ignora el bypass, el slice muestra la capa aunque no esté en la composición', ignored[0] > 240 && ignored[2] < 10, ignored);
+    l1.bypass = false;
+    const ao = app.advanced;
+    await ao.show();
+    ao.stageMode = 'input';
+    ao.selection = [ao.screen.slices[0]];
+    ao.render();
+    await sleep(200);
+    const panel = ao.rightPanel.textContent;
+    check('el panel del slice ofrece la fuente y seguir bypass y solo', panel.includes('Fuente') && panel.includes('Seguir bypass y solo'), panel.slice(0, 160));
+    await window.native.selftestShot('11-fuente-de-slice.png');
+    ao.close(false);
+    slice.inputSource = { type: 'composition' };
+    slice.inputBypassSolo = true;
+  });
+
+  await attempt('mover un clip que suena', async () => {
+    // Caso real del usuario: el clip pasó de una capa a otra y la de origen lo seguía tocando,
+    // así que bajar la opacidad de la capa de destino no apagaba la imagen.
+    for (const l of comp.layers) engine.disconnect(l);
+    for (const l of [l1, l2, l3]) { l.bypass = false; l.solo = false; l.side = ''; l.opacity = 1; l.master = 1; }
+    comp.crossfader = 0;
+    l1.blend = 'Alpha';
+    l2.blend = 'Add';
+    const green = gen('Color Sólido', [0, 1, 0]);
+    setClip(comp, l2.id, 6, green);
+    engine.trigger(l2, green);
+    const data = { 'text/realumen-clip': JSON.stringify({ layerId: l2.id, column: 6 }) };
+    app.ui.dropOnCell({ dataTransfer: { getData: (t) => data[t] || '', files: [] } }, l1, 6);
+    check('mover un clip que suena desconecta la capa de origen', !l2.activeClip, l2.activeClip);
+    engine.trigger(l1, green);
+    l1.opacity = 0;
+    await sleep(150);
+    const px = engine.readPixel(Math.floor(comp.width / 2), Math.floor(comp.height / 2));
+    check('tras mover el clip, la opacidad 0 de la capa de destino apaga la imagen', px[1] < 10, px);
+    l1.opacity = 1;
+    engine.disconnect(l1);
+    setClip(comp, l1.id, 6, null);
+  });
+
+  await attempt('desactivar una pantalla desde el editor', async () => {
+    // Como lo hace el usuario: con el editor abierto, desmarca la pantalla y después Guardar y cerrar.
+    const screen = comp.screens[0];
+    for (const l of comp.layers) engine.disconnect(l);
+    const red = gen('Color Sólido', [1, 0, 0]);
+    setClip(comp, l1.id, 7, red);
+    l1.blend = 'Alpha';
+    l1.opacity = 1;
+    engine.trigger(l1, red);
+    screen.enabled = true;
+    screen.masks = [];
+    screen.width = comp.width;
+    screen.height = comp.height;
+    for (const s of screen.slices) {
+      s.enabled = true;
+      s.inputSource = { type: 'composition' };
+      s.inputMasks = [];
+      s.input = rect(0, 0, comp.width, comp.height);
+      s.corners = rect(0, 0, comp.width, comp.height);
+    }
+    app.outputs.invalidate(screen);
+    const displays = await window.native.displays();
+    screen.device = { type: 'windowed', displayId: displays[displays.length - 1].id };
+    app.outputs.applyDevice(screen);
+    const ao = app.advanced;
+    await ao.show();
+    await sleep(300);
+    const win = app.outputs.windows.get(screen.id);
+    const px = () => [...win.ctx.getImageData(Math.floor(screen.width / 2), Math.floor(screen.height / 2), 1, 1).data];
+    const before = px();
+    check('la ventana de salida muestra la imagen antes de desactivar la pantalla', before[0] > 240, before);
+    ao.root.querySelector(`input[aria-label="Activar ${screen.name}"]`).click();
+    await sleep(300);
+    const editing = px();
+    check('desmarcar la pantalla en el editor pone su ventana en negro', screen.enabled === false && editing[0] < 5, editing);
+    ao.close(true);
+    await sleep(300);
+    const saved = px();
+    check('tras Guardar y cerrar, la pantalla desactivada sigue en negro', screen.enabled === false && saved[0] < 5, saved);
+    screen.enabled = true;
+    screen.device = { type: 'virtual' };
+    app.outputs.applyDevice(screen);
+    engine.disconnect(l1);
+    setClip(comp, l1.id, 7, null);
+  });
+
+  await attempt('elegir NDI en el editor', async () => {
+    if (!app.ndi.available) return;
+    // Como lo hace el usuario: en Salida avanzada elige NDI en Dispositivo y mira el estado.
+    const ao = app.advanced;
+    await ao.show();
+    const screen = ao.screen;
+    screen.name = `Pantalla Editor NDI ${Date.now() % 100000}`;
+    ao.selection = [];
+    ao.renderPanels();
+    const device = ao.rightPanel.querySelector('select[aria-label="Dispositivo de salida"]');
+    device.value = 'ndi';
+    device.dispatchEvent(new Event('change'));
+    check('el editor permite elegir NDI como dispositivo', screen.device.type === 'ndi', screen.device.type);
+    let text = '';
+    for (let i = 0; i < 24; i++) {
+      await sleep(250);
+      text = ao.rightPanel.textContent;
+      if (text.includes('En la red como:') && !text.includes('iniciando')) break;
+    }
+    check('el editor muestra en vivo el nombre publicado en NDI', text.includes(`REAlumen - ${screen.name}`), text.slice(text.indexOf('En la red'), text.indexOf('En la red') + 80));
+    ao.close(false);
+    app.outputs.applyDevice(screen);
+  });
+
+  await attempt('orientación NDI', async () => {
+    if (!app.ndi.available) return;
+    // Patrón asimétrico: rojo solo en el cuarto superior izquierdo, para ver giros y espejos.
+    const c = document.createElement('canvas');
+    c.width = comp.width;
+    c.height = comp.height;
+    const g = c.getContext('2d');
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#f00';
+    g.fillRect(0, 0, c.width / 2, c.height / 2);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const file = await window.native.selftestWrite('orientacion.png', new Uint8Array(await blob.arrayBuffer()));
+    for (const l of comp.layers) engine.disconnect(l);
+    const pattern = newClip({ type: 'image', path: file }, 'orientación');
+    setClip(comp, l1.id, 9, pattern);
+    Object.assign(l1, { blend: 'Alpha', opacity: 1, master: 1, bypass: false, solo: false, side: '' });
+    engine.trigger(l1, pattern);
+    await sleep(500);
+    const points = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
+    const upright = (px) => px[0][0] > 200 && px[1][0] < 30 && px[2][0] < 30 && px[3][0] < 30;
+    const describe = (r) => `${r.width}x${r.height}; arriba-izq, arriba-der, abajo-izq, abajo-der: ${r.pixels.map((p) => p.slice(0, 3).join(',')).join(' | ')}`;
+
+    const name = `REAlumen Orientacion ${Date.now() % 100000}`;
+    comp.ndiOutput = { enabled: true, name, fps: 30 };
+    app.syncNdi();
+    const program = await window.native.selftestNdiPixels(name, points);
+    check('el NDI de la composición llega derecho a un receptor externo', upright(program.pixels), describe(program));
+    comp.ndiOutput.enabled = false;
+    app.syncNdi();
+
+    const screen = comp.screens[0];
+    Object.assign(screen, { enabled: true, masks: [], width: comp.width, height: comp.height, name: `Pantalla Orientacion ${Date.now() % 100000}` });
+    screen.slices.forEach((s, i) => {
+      Object.assign(s, { enabled: i === 0, inputSource: { type: 'composition' }, inputMasks: [], flipX: false, flipY: false, warpMode: 'perspective' });
+      s.input = rect(0, 0, comp.width, comp.height);
+      s.corners = rect(0, 0, comp.width, comp.height);
+      s.bezier = bezierFromCorners(s.corners);
+    });
+    app.outputs.invalidate(screen);
+    screen.device = { type: 'ndi', name: screen.name, fps: 30 };
+    app.outputs.applyDevice(screen);
+    const viaScreen = await window.native.selftestNdiPixels(screen.name, points);
+    check('el NDI de una pantalla llega derecho a un receptor externo', upright(viaScreen.pixels), describe(viaScreen));
+    screen.device = { type: 'virtual' };
+    app.outputs.applyDevice(screen);
+    engine.disconnect(l1);
+    setClip(comp, l1.id, 9, null);
+  });
+
+  await attempt('tarjeta gráfica', async () => {
+    await app.ui.gpuSettings();
+    const overlay = document.querySelector('.overlay');
+    const text = overlay?.textContent || '';
+    check('el diálogo de tarjeta gráfica ofrece las tres opciones', ['Alto rendimiento', 'Ahorro de energía', 'Automática'].every((t) => text.includes(t)), text.slice(0, 200));
+    check('el diálogo de tarjeta gráfica muestra la tarjeta en uso', text.includes('en uso'), text.slice(0, 200));
+    await sleep(300);
+    await window.native.selftestShot('02-tarjeta-grafica.png');
+    overlay?.remove();
+  });
+
   const failed = checks.filter((c) => !c.ok).length;
   return { total: checks.length, failed, checks };
 }

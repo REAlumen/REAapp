@@ -32,7 +32,8 @@ Grupos de capas, animación de parámetros (BPM, línea de tiempo, FFT), Dashboa
 
 ## 7. Salidas
 Hecho desde los videos del usuario: menú Salida, pantallas detectadas, NDI por pantalla, editor flotante con Transformar y Editar puntos, menú contextual, deshacer, Cancelar y Guardar, pila con máscaras de salida, polígonos, máscaras de entrada por slice, Alt+arrastrar para copiar.
-Falta: Make Circle, fuente de slice por capa, fixtures DMX, Spout, presets, Show Display Info y retardo de pantalla.
+Hecho: fuente de slice (composición o capa directa) con Input Bypass/Solo, según la ayuda instalada de la app de referencia.
+Falta: Make Circle, fuente de slice Preview y pantallas virtuales, importar la fuente desde `AdvancedOutput.xml` (hace falta un archivo de la app de referencia con un slice que use una capa), fixtures DMX, Spout, presets, Show Display Info y retardo de pantalla.
 Sin comparar con la app de referencia: Is Key, Black BG, soft edge, Bézier, efecto de varias máscaras de entrada y la lista real de su campo Device.
 
 ## 7b. Rejilla y composición

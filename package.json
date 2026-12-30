@@ -1,7 +1,7 @@
 {
   "name": "realumen",
   "productName": "REAlumen",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Software VJ de escritorio con capas, cues y salidas mapeadas con máscaras",
   "homepage": "https://github.com/REAlumen/REAapp",
   "author": "REAlumen",
@@ -17,17 +17,47 @@
   "build": {
     "appId": "io.github.realumen",
     "productName": "REAlumen",
-    "directories": { "output": "dist" },
-    "files": ["main.js", "preload.js", "ndi-host.js", "ndi-lib.js", "app/**", "LICENSE", "NOTICE.md", "licenses/**"],
-    "win": { "target": ["nsis"], "signAndEditExecutable": false },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true },
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "ndi-host.js",
+      "ndi-lib.js",
+      "app/**",
+      "LICENSE",
+      "NOTICE.md",
+      "licenses/**"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
     "linux": {
-      "target": ["AppImage", "deb"],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
       "category": "AudioVideo",
       "maintainer": "REAlumen (https://github.com/REAlumen/REAapp)",
       "synopsis": "Software VJ: capas, cues y salidas mapeadas"
     },
-    "deb": { "afterInstall": "build/linux-after-install.sh", "depends": ["libgtk-3-0", "libnss3", "libasound2t64 | libasound2", "libgbm1"] }
+    "deb": {
+      "afterInstall": "build/linux-after-install.sh",
+      "depends": [
+        "libgtk-3-0",
+        "libnss3",
+        "libasound2t64 | libasound2",
+        "libgbm1"
+      ]
+    }
   },
   "devDependencies": {
     "electron": "45.2.0",

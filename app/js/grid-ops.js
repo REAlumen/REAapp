@@ -1,7 +1,7 @@
 // Operaciones sobre capas y columnas de la composición. Devuelven los clips eliminados para liberar sus recursos.
 import { clipKey, newLayer, uid } from './model.js';
 
-const cloneClip = (clip) => ({ ...JSON.parse(JSON.stringify(clip)), id: uid() });
+export const cloneClip = (clip) => ({ ...JSON.parse(JSON.stringify(clip)), id: uid() });
 
 export function columnInfo(comp, index) {
   comp.columnInfo ??= [];
@@ -129,6 +129,38 @@ export function removeLayer(comp, layer) {
   if (comp.layers.length < 2) return [];
   const removed = clearLayerClips(comp, layer);
   comp.layers.splice(comp.layers.indexOf(layer), 1);
+  return removed;
+}
+
+// ---- Decks ----
+export function insertDeck(comp, index) {
+  const deck = { id: uid(), name: `Deck ${comp.decks.length + 1}`, clips: {} };
+  comp.decks.splice(index, 0, deck);
+  comp.activeDeck = index;
+  return deck;
+}
+
+export function duplicateDeck(comp, index) {
+  const from = comp.decks[index];
+  const deck = insertDeck(comp, index + 1);
+  deck.name = `${from.name} copia`;
+  deck.color = from.color;
+  for (const [key, clip] of Object.entries(from.clips)) deck.clips[key] = cloneClip(clip);
+  return deck;
+}
+
+// Devuelve los clips borrados, para que el motor los libere.
+export function clearDeck(comp, index) {
+  const removed = Object.values(comp.decks[index].clips);
+  comp.decks[index].clips = {};
+  return removed;
+}
+
+export function removeDeck(comp, index) {
+  if (comp.decks.length < 2) return [];
+  const removed = clearDeck(comp, index);
+  comp.decks.splice(index, 1);
+  if (comp.activeDeck > index || comp.activeDeck >= comp.decks.length) comp.activeDeck--;
   return removed;
 }
 

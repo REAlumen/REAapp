@@ -1,10 +1,14 @@
-import { BLEND_MODES, clipKey, findClip, getClip, isStill, layerOpacity, newClip, newComposition, newLayer, ownActiveClip, setClip, sourceFromPath, toDb, uid } from './model.js';
+import {
+  BLEND_MODES, MAX_CLIP_VOLUME, MIX_MODES, clipKey, findClip, getClip, isStill, newClip, newComposition, newLayer, ownActiveClip, setClip, sourceFromPath, toDb, uid,
+} from './model.js';
 import { EFFECTS, GENERATORS } from './shaders.js';
 import { parseAvc } from './avc-import.js';
 import {
-  clearColumn, clearLayerClips, columnInfo, duplicateColumn, duplicateLayer, insertColumn, insertLayer, removeColumns, removeLayer as removeLayerOp, setCompositionSize,
+  clearColumn, clearDeck, clearLayerClips, cloneClip, columnInfo, duplicateColumn, duplicateDeck, duplicateLayer, insertColumn, insertDeck, insertLayer,
+  removeColumns, removeDeck, removeLayer as removeLayerOp, setCompositionSize,
 } from './grid-ops.js';
 import { askText, dialog, popup } from './popup.js';
+import { sourceLabel } from './shortcuts.js';
 
 const COLORS = [null, '#c0392b', '#7fb800', '#16a085', '#2980b9', '#c2188b'];
 const SIZE_PRESETS = [[1920, 1080], [1280, 720], [3840, 2160], [2560, 1440], [1080, 1920], [1024, 768], [800, 600]];
@@ -28,8 +32,20 @@ export function slider(label, min, max, get, set, step, format) {
     type: 'range', min, max, step: step ?? (max - min) / 500, value: get(), 'aria-label': label,
     onInput: (e) => { set(Number(e.target.value)); out.textContent = fmt(e.target.value); },
   });
+  // Un valor cambiado por MIDI o por un atajo se refleja en el mando sin redibujar el panel.
+  input.sync = () => { input.value = get(); out.textContent = fmt(get()); };
+  input.current = get;
+  input.shown = get();
   return h('div', { class: 'param' }, h('label', { title: label }, label), input, out);
 }
+
+// Volumen en decibelios sobre un valor lineal. El extremo izquierdo es silencio.
+const DB_FLOOR = -60;
+const toFader = (v) => (v <= 0 ? DB_FLOOR : Math.max(DB_FLOOR, 20 * Math.log10(v)));
+const fromFader = (db) => (db <= DB_FLOOR ? 0 : 10 ** (db / 20));
+const volumeSlider = (get, set, max = 1) => slider('Volumen', DB_FLOOR, Math.round(20 * Math.log10(max)), () => toFader(get()), (db) => set(fromFader(db)), 0.1, (db) => toDb(fromFader(db)));
+
+const RESIZE = [['original', 'Tamaño original'], ['fit', 'Encajar'], ['fill', 'Llenar'], ['stretch', 'Estirar']];
 
 export const select = (options, value, onChange, label) => h('select', { 'aria-label': label, onChange: (e) => onChange(e.target.value) },
   options.map(([v, t]) => h('option', { value: v, selected: String(v) === String(value) }, t)));
@@ -44,7 +60,6 @@ export class UI {
     this.browserTab = 'sources';
     this.thumbs = new Map();
     this.timelineRefs = null;
-    this.tapTimes = [];
   }
 
   get comp() { return this.app.comp; }
@@ -60,20 +75,9 @@ export class UI {
 
   // ---- Barra superior ----
   renderTop() {
-    const { comp, app } = this;
+    const { comp } = this;
     const bar = document.getElementById('topbar');
-    const tap = () => {
-      const now = performance.now();
-      this.tapTimes = this.tapTimes.filter((t) => now - t < 3000);
-      this.tapTimes.push(now);
-      if (this.tapTimes.length >= 2) {
-        const d = (this.tapTimes.at(-1) - this.tapTimes[0]) / (this.tapTimes.length - 1);
-        comp.bpm = Math.round((60000 / d) * 10) / 10;
-        this.bpmInput.value = comp.bpm;
-      }
-    };
     this.bpmInput = h('input', { type: 'number', class: 'bpm', min: 20, max: 500, step: 0.1, value: comp.bpm, 'aria-label': 'BPM', onChange: (e) => { comp.bpm = Number(e.target.value) || 120; } });
-    const scale = (f) => () => { comp.bpm = Math.min(500, Math.max(20, comp.bpm * f)); this.bpmInput.value = comp.bpm; };
     const menu = (label, items) => h('button', {
       class: 'menubtn',
       onClick: (e) => { const r = e.target.getBoundingClientRect(); popup(r.left, r.bottom + 2, items()); },
@@ -81,22 +85,93 @@ export class UI {
     bar.replaceChildren(
       h('span', { class: 'brand' }, 'REAlumen'),
       menu('Composición', () => this.compositionMenu()),
+      menu('Deck', () => this.deckMenu(comp.activeDeck)),
       menu('Capa', () => this.layerMenu(this.selectedLayer())),
       menu('Columna', () => this.columnMenu(this.selectedColumn())),
+      menu('Clip', () => this.clipMenu(...this.selectedCell())),
       this.outputMenu(),
+      h('button', { class: 'menubtn', title: 'Asignar teclas y controles MIDI', onClick: () => this.shortcutsDialog() }, 'Atajos'),
       h('span', { class: 'sep' }),
       h('span', { id: 'beat' }),
       h('span', {}, 'BPM'), this.bpmInput,
-      h('button', { onClick: tap }, 'TAP'),
-      h('button', { onClick: () => { this.engine.beat = 0; } }, 'Resync'),
-      h('button', { onClick: scale(0.5) }, '/2'),
-      h('button', { onClick: scale(2) }, '×2'),
+      this.act('bpm.down', '−', 'Un BPM menos'), this.act('bpm.up', '+', 'Un BPM más'),
+      this.hold('bpm.nudgeDown', '◂', 'Frena un 5 % mientras lo mantienes'), this.hold('bpm.nudgeUp', '▸', 'Acelera un 5 % mientras lo mantienes'),
+      this.act('bpm.half', '/2', 'Mitad del tempo'), this.act('bpm.double', '×2', 'Doble del tempo'),
+      this.act('bpm.tap', 'TAP', 'Marca el tempo con golpes'), this.act('bpm.resync', 'Resync', 'Vuelve al primer pulso'),
+      this.act('bpm.pause', 'Pausa', 'Detiene el reloj de BPM'), this.act('bpm.metronome', 'Clic', 'Metrónomo'),
       h('span', { class: 'sep' }),
-      h('span', {}, 'A'),
-      h('div', { class: 'fader' }, h('input', { type: 'range', min: -1, max: 1, step: 0.01, value: comp.crossfader, 'aria-label': 'Crossfader', onInput: (e) => { comp.crossfader = Number(e.target.value); }, onDblclick: (e) => { comp.crossfader = 0; e.target.value = 0; } })),
-      h('span', {}, 'B'),
+      this.hold('crossfader.a', 'A', 'Lleva el crossfader a A'),
+      h('div', { class: 'fader' }, h('input', { type: 'range', min: -1, max: 1, step: 0.01, value: comp.crossfader, 'aria-label': 'Crossfader', onInput: (e) => this.engine.setCrossfader(Number(e.target.value)), onDblclick: (e) => { this.engine.setCrossfader(0); e.target.value = 0; } })),
+      this.hold('crossfader.b', 'B', 'Lleva el crossfader a B'),
     );
+    this.xfInput = bar.querySelector('[aria-label="Crossfader"]');
+    this.syncClock();
     this.beatEl = document.getElementById('beat');
+  }
+
+  // Botones atados a un comando del registro. `hold` avisa también al soltar.
+  act(id, label, title, cls = '') {
+    return h('button', { class: cls, title, 'data-command': id, onClick: () => this.app.run(id) }, label);
+  }
+
+  hold(id, label, title) {
+    return h('button', {
+      title, 'data-command': id,
+      onPointerdown: (e) => {
+        if (e.button !== 0) return;
+        this.app.run(id, 1);
+        const up = () => { this.app.run(id, 0); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
+        window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', up);
+      },
+    }, label);
+  }
+
+  // Refleja el BPM y el estado del reloj sin redibujar la barra.
+  syncClock() {
+    const { clock } = this.engine;
+    if (document.activeElement !== this.bpmInput) this.bpmInput.value = this.comp.bpm;
+    const mark = (id, on) => { for (const b of document.querySelectorAll(`[data-command="${id}"]`)) b.classList.toggle('on', on); };
+    mark('bpm.pause', clock.paused);
+    mark('bpm.metronome', clock.metronome);
+    mark('comp.blackout', !!this.comp.bypass);
+  }
+
+  // ---- Atajos de teclado y MIDI ----
+  shortcutsDialog() {
+    const { shortcuts, commands } = this.app;
+    const groups = new Map();
+    for (const cmd of commands.all.values()) groups.set(cmd.group, [...(groups.get(cmd.group) || []), cmd]);
+    const picker = h('select', { 'aria-label': 'Acción', size: 10 }, [...groups].map(([group, cmds]) => h('optgroup', { label: group }, cmds.map((c) => h('option', { value: c.id }, c.label)))));
+    picker.value = 'comp.blackout';
+    const status = h('div', { class: 'hint' });
+    const table = h('div', { class: 'shortcut-list' });
+    const learn = h('button', { type: 'button' }, 'Asignar…');
+    learn.addEventListener('click', () => {
+      if (shortcuts.learning) { shortcuts.cancelLearning(); return; }
+      learn.textContent = 'Pulsa una tecla o mueve un control… (Esc cancela)';
+      learn.classList.add('on');
+      learn.blur();
+      shortcuts.learn(picker.value, () => { learn.textContent = 'Asignar…'; learn.classList.remove('on'); });
+    });
+    this.refreshShortcuts = () => {
+      if (!table.isConnected && table.childElementCount) { this.refreshShortcuts = null; return; }
+      const names = shortcuts.inputs.map((i) => i.name).join(', ');
+      status.textContent = shortcuts.error ? `⚠ MIDI no disponible: ${shortcuts.error}` : names ? `Controladores MIDI: ${names}` : 'Sin controladores MIDI conectados. Al enchufar uno aparece solo.';
+      table.replaceChildren(...(shortcuts.list.length ? shortcuts.list.map((entry) => {
+        const cmd = commands.all.get(entry.command);
+        const twice = shortcuts.list.filter((x) => x.source === entry.source).length > 1;
+        return h('div', { class: `shortcut-row ${twice ? 'twice' : ''}`, title: twice ? 'Este control está asignado a más de una acción' : '' },
+          h('span', {}, sourceLabel(entry.source)), h('span', {}, cmd ? `${cmd.group} · ${cmd.label}` : `${entry.command} (no existe en esta composición)`),
+          h('button', { type: 'button', title: 'Quitar', onClick: () => shortcuts.remove(entry) }, '×'));
+      }) : [h('div', { class: 'hint' }, 'Aún no hay atajos.')]));
+    };
+    this.refreshShortcuts();
+    const overlay = dialog('Atajos de teclado y MIDI', [
+      h('div', { class: 'hint' }, 'Elige una acción, pulsa Asignar y toca la tecla o el control que quieras usar.'),
+      picker, learn, status, h('h3', {}, 'Asignados'), table,
+    ], { okLabel: 'Cerrar', onApply: () => true, onClose: () => shortcuts.cancelLearning() });
+    overlay.classList.add('shortcuts');
   }
 
   // Menú Salida: pantallas detectadas, editor avanzado, NDI y herramientas.
@@ -249,6 +324,73 @@ export class UI {
     });
   }
 
+  deckMenu(index) {
+    const { comp } = this;
+    const deck = comp.decks[index];
+    const change = (fn) => () => { const removed = fn(); this.afterGridChange(Array.isArray(removed) ? removed : []); this.renderDecks(); };
+    return [
+      { heading: deck.name },
+      { label: 'Nuevo', hint: 'Ctrl+K', fn: change(() => { insertDeck(comp, comp.decks.length); }) },
+      { label: 'Insertar antes', fn: change(() => { insertDeck(comp, index); }) },
+      { label: 'Insertar después', fn: change(() => { insertDeck(comp, index + 1); }) },
+      { label: 'Duplicar', fn: change(() => { duplicateDeck(comp, index); }) },
+      { label: 'Renombrar', fn: () => askText('Nombre del deck', deck.name, (v) => { if (v) deck.name = v; this.renderDecks(); }) },
+      '-',
+      { label: 'Vaciar clips', fn: change(() => clearDeck(comp, index)) },
+      { label: 'Quitar', disabled: comp.decks.length < 2, fn: change(() => removeDeck(comp, index)) },
+      '-',
+      { swatches: COLORS, current: deck.color ?? null, onSwatch: (color) => { deck.color = color; this.renderDecks(); } },
+    ];
+  }
+
+  // Celda del clip o hueco seleccionado, para el menú Clip y los atajos de copiar y pegar.
+  selectedCell() {
+    const found = this.sel.clip && findClip(this.comp, this.sel.clip);
+    const id = found ? found.layerId : this.sel.slot?.layer;
+    const layer = this.comp.layers.find((l) => l.id === id) || this.selectedLayer();
+    return [layer, found ? found.column : this.sel.slot?.column ?? this.selectedColumn()];
+  }
+
+  clipMenu(layer, column) {
+    const clip = getClip(this.comp, layer.id, column);
+    const locked = !!layer.locked;
+    return [
+      { heading: clip?.name || `Celda vacía · ${layer.name}` },
+      { label: 'Renombrar', disabled: !clip, fn: () => askText('Nombre del clip', clip.name, (v) => { if (v) clip.name = v; this.renderProps(); this.renderGrid(); }) },
+      '-',
+      { label: 'Cortar', hint: 'Ctrl+X', disabled: !clip || locked, fn: () => this.cutClip(layer, column) },
+      { label: 'Copiar', hint: 'Ctrl+C', disabled: !clip, fn: () => this.copyClip(layer, column) },
+      { label: 'Pegar', hint: 'Ctrl+V', disabled: !this.clipClipboard || locked, fn: () => this.pasteClip(layer, column) },
+      { label: 'Copiar efectos', disabled: !clip?.effects.length, fn: () => { this.effectClipboard = JSON.stringify(clip.effects); } },
+      { label: 'Pegar efectos', disabled: !clip || !this.effectClipboard, fn: () => { clip.effects.push(...JSON.parse(this.effectClipboard).map((fx) => ({ ...fx, id: uid() }))); this.renderProps(); } },
+      '-',
+      ...RESIZE.map(([value, label]) => ({ label, disabled: !clip, check: clip?.resize === value, fn: () => { clip.resize = value; this.renderProps(); } })),
+      '-',
+      { label: 'Quitar', disabled: !clip || locked, fn: () => this.removeClip(layer, column) },
+    ];
+  }
+
+  copyClip(layer, column) {
+    const clip = getClip(this.comp, layer.id, column);
+    if (clip) this.clipClipboard = JSON.stringify(clip);
+    return !!clip;
+  }
+
+  cutClip(layer, column) {
+    if (!layer.locked && this.copyClip(layer, column)) this.removeClip(layer, column);
+  }
+
+  pasteClip(layer, column) {
+    if (this.clipClipboard && !layer.locked) this.placeClip(layer, column, cloneClip(JSON.parse(this.clipClipboard)));
+  }
+
+  removeClip(layer, column) {
+    const clip = getClip(this.comp, layer.id, column);
+    if (!clip) return;
+    setClip(this.comp, layer.id, column, null);
+    this.afterGridChange([clip]);
+  }
+
   columnMenu(index) {
     const { comp } = this;
     const info = columnInfo(comp, index);
@@ -303,10 +445,14 @@ export class UI {
   // ---- Rejilla de clips ----
   renderGrid() {
     const { comp } = this;
-    const head = h('tr', {}, h('th', {
-      class: 'layerhead', title: 'Ver la composición en el Preview', style: 'cursor:pointer',
-      onClick: () => { this.engine.setPreview({ kind: 'comp' }); this.select({}, 'composition'); },
-    }, comp.name),
+    const head = h('tr', {}, h('th', { class: 'layerhead' }, h('div', { class: 'row' },
+      h('span', {
+        class: 'name', title: `${comp.name}: ver la composición en el Preview`,
+        onClick: () => { this.engine.setPreview({ kind: 'comp' }); this.select({}, 'composition'); },
+      }, comp.name),
+      this.act('comp.eject', 'X', 'Expulsar todos los clips de todas las capas'),
+      this.act('comp.blackout', 'B', 'Negro total: apaga imagen y sonido de la salida', `warn ${comp.bypass ? 'on' : ''}`),
+      this.act('column.previous', '⏮', 'Disparar la columna anterior'), this.act('column.next', '⏭', 'Disparar la columna siguiente'))),
       Array.from({ length: comp.columns }, (_, c) => {
         const info = columnInfo(comp, c);
         return h('th', {
@@ -344,11 +490,13 @@ export class UI {
           class: 'name', title: `${layer.name}: seleccionar y ver en el Preview`,
           onClick: () => { this.engine.setPreview({ kind: 'layer', layer }); this.select({ layer: layer.id }, 'layer'); },
         }, layer.name),
-        h('button', { title: 'Desconectar clip', onClick: () => { this.engine.disconnect(layer); this.renderGrid(); } }, 'X'),
+        h('button', { title: 'Desconectar clip', onClick: () => { this.engine.eject(layer); this.renderGrid(); } }, 'X'),
         toggle('bypass', 'B', 'Bypass', 'warn'), toggle('solo', 'S', 'Solo'),
         sideBtn('A'), sideBtn('B')),
       layer.folded ? null : h('div', { class: 'row mix' },
-        select(BLEND_MODES.map((b) => [b, b]), layer.blend, (v) => { layer.blend = v; this.renderProps(); }, `Mezcla de ${layer.name}`),
+        h('div', { class: 'mixcol' },
+          select(BLEND_MODES.map((b) => [b, b]), layer.blend, (v) => { layer.blend = v; this.renderProps(); }, `Mezcla de ${layer.name}`),
+          h('div', { class: 'row' }, this.act(`layer.${this.comp.layers.indexOf(layer) + 1}.previous`, '⏮', 'Clip anterior de la capa'), this.act(`layer.${this.comp.layers.indexOf(layer) + 1}.next`, '⏭', 'Clip siguiente de la capa'))),
         h('div', { class: 'faders' },
           this.fader(layer, 'master', 'M', 'Master: opacidad y volumen juntos', ''),
           this.fader(layer, 'volume', 'A', 'Audio: volumen', 'audio'),
@@ -356,34 +504,20 @@ export class UI {
   }
 
   fader(layer, key, label, title, cls) {
-    return h('label', { class: `fader ${cls}`, title: `${title}. Doble clic: al máximo` },
-      h('input', {
-        type: 'range', min: 0, max: 1, step: 0.01, value: layer[key], 'aria-label': `${title} de ${layer.name}`,
-        onInput: (e) => this.setLayerFader(layer, key, Number(e.target.value)),
-        onDblclick: (e) => { e.target.value = 1; this.setLayerFader(layer, key, 1); },
-      }),
-      h('span', {}, label));
+    const input = h('input', {
+      type: 'range', min: 0, max: 1, step: 0.01, value: layer[key], 'aria-label': `${title} de ${layer.name}`,
+      onInput: (e) => this.app.setLayerFader(layer, key, Number(e.target.value)),
+      onDblclick: (e) => { e.target.value = 1; this.app.setLayerFader(layer, key, 1); },
+    });
+    input.current = () => layer[key];
+    input.shown = layer[key];
+    input.sync = () => { input.value = layer[key]; };
+    return h('label', { class: `fader ${cls}`, title: `${title}. Doble clic: al máximo` }, input, h('span', {}, label));
   }
 
-  setLayerOpacity(layer, value) {
-    this.setLayerFader(layer, 'opacity', value);
-  }
+  setLayerOpacity(layer, value) { this.app.setLayerFader(layer, 'opacity', value); }
 
-  setLayerFader(layer, key, value) {
-    // Fader Start: al subir la imagen desde 0 lanza el primer clip; al llegar a 0 lo expulsa.
-    const was = layerOpacity(layer);
-    layer[key] = value;
-    const now = layerOpacity(layer);
-    if (layer.faderStart && key !== 'volume') {
-      if (was === 0 && now > 0 && !layer.activeClip) {
-        for (let c = 0; c < this.comp.columns; c++) {
-          const clip = getClip(this.comp, layer.id, c);
-          if (clip) { this.engine.trigger(layer, clip); break; }
-        }
-      } else if (now === 0 && layer.activeClip) this.engine.disconnect(layer);
-    }
-    this.renderGridSoon();
-  }
+  setLayerFader(layer, key, value) { this.app.setLayerFader(layer, key, value); }
 
   cell(layer, column) {
     const clip = getClip(this.comp, layer.id, column);
@@ -398,13 +532,7 @@ export class UI {
       title: rt?.error || clip?.name || 'Vacío: arrastra aquí un medio, fuente o efecto',
       onContextmenu: (e) => {
         e.preventDefault();
-        if (!clip || layer.locked) return;
-        if (live) this.engine.disconnect(layer);
-        this.engine.forget(clip);
-        setClip(this.comp, layer.id, column, null);
-        if (this.sel.clip === clip.id) this.sel.clip = null;
-        this.renderProps();
-        this.renderGrid();
+        popup(e.clientX, e.clientY, this.clipMenu(layer, column));
       },
       draggable: !!clip,
       onDragstart: (e) => { e.dataTransfer.setData('text/realumen-clip', JSON.stringify({ layerId: layer.id, column })); },
@@ -419,7 +547,7 @@ export class UI {
       onMousedown: (e) => {
         if (clip && clip.trigger === 'piano') {
           this.engine.trigger(layer, clip);
-          const up = () => { this.engine.disconnect(layer); this.renderGrid(); window.removeEventListener('mouseup', up); };
+          const up = () => { this.engine.eject(layer); this.renderGrid(); window.removeEventListener('mouseup', up); };
           window.addEventListener('mouseup', up);
           e.preventDefault();
         }
@@ -436,7 +564,7 @@ export class UI {
   }
 
   selectEmpty(layer, column, eject) {
-    if (eject) this.engine.disconnect(layer);
+    if (eject) this.engine.eject(layer);
     this.sel.clip = null;
     this.sel.layer = layer.id;
     this.sel.column = column;
@@ -467,7 +595,7 @@ export class UI {
 
   triggerClip(layer, clip) {
     if (clip.trigger === 'piano') { this.select({ type: 'clip', clip: clip.id }, 'clip'); return; }
-    if (clip.trigger === 'toggle' && layer.activeClip === clip.id) this.engine.disconnect(layer);
+    if (clip.trigger === 'toggle' && layer.activeClip === clip.id) this.engine.eject(layer);
     else this.engine.trigger(layer, clip);
     this.select({ type: 'clip', clip: clip.id }, 'clip');
   }
@@ -556,11 +684,13 @@ export class UI {
   renderDecks() {
     const { comp } = this;
     document.getElementById('decks').replaceChildren(
+      this.act('deck.previous', '⏮', 'Deck anterior'), this.act('deck.next', '⏭', 'Deck siguiente'),
       ...comp.decks.map((d, i) => h('button', {
-        class: i === comp.activeDeck ? 'on' : '',
+        class: i === comp.activeDeck ? 'on' : '', style: d.color ? `box-shadow: inset 0 -3px 0 ${d.color}` : '', title: 'Clic derecho: opciones del deck',
         onClick: () => { comp.activeDeck = i; this.renderDecks(); this.renderGrid(); },
+        onContextmenu: (e) => { e.preventDefault(); popup(e.clientX, e.clientY, this.deckMenu(i)); },
       }, d.name)),
-      h('button', { title: 'Deck nuevo', onClick: () => { comp.decks.push({ id: uid(), name: `Deck ${comp.decks.length + 1}`, clips: {} }); comp.activeDeck = comp.decks.length - 1; this.renderDecks(); this.renderGrid(); } }, '+'),
+      h('button', { title: 'Deck nuevo', onClick: () => { insertDeck(comp, comp.decks.length); this.renderDecks(); this.renderGrid(); } }, '+'),
     );
   }
 
@@ -641,8 +771,23 @@ export class UI {
         h('input', { type: 'number', style: 'width:80px', value: comp.width, 'aria-label': 'Ancho', onChange: (e) => { comp.width = Math.max(16, Number(e.target.value)); this.engine.resize(); } }),
         h('span', {}, '×'),
         h('input', { type: 'number', style: 'width:80px', value: comp.height, 'aria-label': 'Alto', onChange: (e) => { comp.height = Math.max(16, Number(e.target.value)); this.engine.resize(); } })),
-      slider('Master', 0, 1, () => comp.opacity, (v) => { comp.opacity = v; }),
-      slider('Volumen', 0, 1, () => comp.volume, (v) => { comp.volume = v; }),
+      slider('Master', 0, 1, () => comp.master, (v) => { comp.master = v; }),
+      slider('Velocidad', 0, 10, () => comp.speed, (v) => { comp.speed = v; }, 0.01),
+      h('div', { class: 'fieldrow' }, h('span', {}, 'Todos'),
+        this.act('comp.backward', '◀', 'Todos los clips que suenan, en reversa'), this.act('comp.pause', '❚❚', 'Pausar todos los clips que suenan'),
+        this.act('comp.forward', '▶', 'Todos los clips que suenan, adelante'), this.act('comp.random', '⤨', 'Todos los clips que suenan saltan al azar en cada pulso'),
+        h('button', { title: 'Velocidad general a 1', onClick: () => { comp.speed = 1; this.renderProps(); } }, '1×')),
+      h('h3', {}, 'Audio'),
+      volumeSlider(() => comp.volume, (v) => { comp.volume = v; }),
+      slider('Paneo', -1, 1, () => comp.pan, (v) => { comp.pan = v; }),
+      h('h3', {}, 'Video'),
+      slider('Opacidad', 0, 1, () => comp.opacity, (v) => { comp.opacity = v; }),
+      h('h3', {}, 'Crossfader'),
+      h('div', { class: 'fieldrow' }, h('span', {}, 'Mezcla'), select(MIX_MODES.map((b) => [b, b]), comp.xfade.blend, (v) => { comp.xfade.blend = v; }, 'Mezcla del crossfader')),
+      h('div', { class: 'fieldrow' }, h('span', {}, 'Botones A y B'),
+        select([['cut', 'Corte'], ['return', 'Corte y vuelta'], ['jump', 'Mientras se mantiene'], ['fade', 'Fundido (2 s)']], comp.xfade.behaviour, (v) => { comp.xfade.behaviour = v; }, 'Comportamiento del crossfader')),
+      h('div', { class: 'fieldrow' }, h('span', {}, 'Curva'),
+        select([['linear', 'Lineal'], ['gentle', 'Suave'], ['fast', 'Rápida'], ['cut', 'Corte']], comp.xfade.curve, (v) => { comp.xfade.curve = v; }, 'Curva del crossfader')),
       ...this.ndiPanel(),
       ...this.fxChain(comp.effects),
     ];
@@ -664,12 +809,16 @@ export class UI {
       h('h3', {}, 'Layer'),
       slider('Master', 0, 1, () => layer.master, (v) => this.setLayerFader(layer, 'master', v)),
       h('h3', {}, 'Audio'),
-      slider('Volumen', 0, 1, () => layer.volume, (v) => this.setLayerFader(layer, 'volume', v), undefined, toDb),
+      volumeSlider(() => layer.volume, (v) => this.setLayerFader(layer, 'volume', v)),
       slider('Paneo', -1, 1, () => layer.pan, (v) => { layer.pan = v; }),
       h('h3', {}, 'Video'),
       slider('Opacidad', 0, 1, () => layer.opacity, (v) => this.setLayerOpacity(layer, v)),
-      slider('Transición (s)', 0, 10, () => layer.transition, (v) => { layer.transition = v; }),
-      h('div', { class: 'fieldrow' }, h('span', {}, 'Mezcla'), select(BLEND_MODES.map((b) => [b, b]), layer.blend, (v) => { layer.blend = v; }, 'Modo de mezcla')),
+      h('div', { class: 'fieldrow' }, h('span', {}, 'Mezcla'), select(BLEND_MODES.map((b) => [b, b]), layer.blend, (v) => { layer.blend = v; this.renderGrid(); }, 'Modo de mezcla')),
+      h('div', { class: 'fieldrow', title: 'Ajusta todos los clips de la capa, por encima del tamaño de cada uno' }, h('span', {}, 'Tamaño'),
+        select([['off', 'El de cada clip'], ...RESIZE.slice(1)], layer.autoSize, (v) => { layer.autoSize = v; }, 'Tamaño automático de la capa')),
+      h('h3', {}, 'Transición'),
+      slider('Duración (s)', 0, 10, () => layer.transition, (v) => { layer.transition = v; }),
+      h('div', { class: 'fieldrow' }, h('span', {}, 'Mezcla'), select(MIX_MODES.map((b) => [b, b]), layer.transitionBlend, (v) => { layer.transitionBlend = v; }, 'Mezcla de la transición')),
       h('div', { class: 'fieldrow' },
         h('button', { onClick: () => this.moveLayer(layer, 1) }, 'Subir capa'),
         h('button', { onClick: () => this.moveLayer(layer, -1) }, 'Bajar capa'),
@@ -748,13 +897,14 @@ export class UI {
       h('h3', {}, 'Transporte'), timeline,
       h('div', { class: 'fieldrow' },
         dirBtn(-1, '◀', 'Reversa'), dirBtn(0, '❚❚', 'Pausa'), dirBtn(1, '▶', 'Adelante'),
-        select([['loop', 'Bucle'], ['bounce', 'Rebote'], ['once', 'Una vez']], tr.loop, (v) => { tr.loop = v; }, 'Modo de reproducción'),
+        select([['loop', 'Bucle'], ['bounce', 'Rebote'], ['random', 'Al azar en cada pulso'], ['clear', 'Una vez y salir'], ['once', 'Una vez y quedar']], tr.loop, (v) => { tr.loop = v; }, 'Modo de reproducción'),
+        select([['restart', 'Al volver: desde el inicio'], ['continue', 'Al volver: donde quedó'], ['relative', 'Al volver: el tiempo del clip anterior']], tr.away, (v) => { tr.away = v; }, 'Punto de partida al dispararse'),
         select([['timeline', 'Timeline'], ['bpm', 'BPM Sync']], tr.mode, (v) => { tr.mode = v; this.renderProps(); }, 'Sincronía'),
         timeText),
       ...(isStill(clip.source) ? [this.durationRow(clip)] : []),
       tr.mode === 'bpm'
         ? slider('Pulsos', 1, 128, () => tr.beats, (v) => { tr.beats = v; }, 1)
-        : slider('Velocidad', 0, 4, () => tr.speed, (v) => { tr.speed = v; }),
+        : slider('Velocidad', 0, 10, () => tr.speed, (v) => { tr.speed = v; }, 0.01),
       slider('Entrada', 0, 1, () => tr.in, (v) => { tr.in = Math.min(v, tr.out - 0.001); }),
       slider('Salida', 0, 1, () => tr.out, (v) => { tr.out = Math.max(v, tr.in + 0.001); }),
       h('h3', {}, 'Cue points (teclas 1-9 saltan · Mayús+1-9 fijan)'),
@@ -818,17 +968,35 @@ export class UI {
 
   videoControls(clip) {
     const audio = !isStill(clip.source);
+    const ch = clip.channels;
+    const channel = (k) => h('button', {
+      class: ch[k] ? 'on' : '', 'aria-pressed': String(ch[k]),
+      title: k === 'a' ? 'Usar o ignorar la transparencia del medio' : 'Mostrar u ocultar este canal. Clic derecho: ver solo este',
+      onClick: () => { ch[k] = !ch[k]; this.renderProps(); },
+      onContextmenu: (e) => {
+        e.preventDefault();
+        if (k === 'a') return;
+        const alone = ch[k] && ['r', 'g', 'b'].filter((x) => ch[x]).length === 1;
+        for (const x of ['r', 'g', 'b']) ch[x] = alone || x === k;
+        this.renderProps();
+      },
+    }, k.toUpperCase());
     return [
       ...(audio ? [
         h('h3', {}, 'Audio del clip'),
-        slider('Volumen', 0, 1, () => clip.volume, (v) => { clip.volume = v; }, undefined, toDb),
+        volumeSlider(() => clip.volume, (v) => { clip.volume = v; }, MAX_CLIP_VOLUME),
         slider('Paneo', -1, 1, () => clip.pan ?? 0, (v) => { clip.pan = v; }),
       ] : []),
       h('h3', {}, 'Video'),
       slider('Opacidad', 0, 1, () => clip.opacity, (v) => { clip.opacity = v; }),
+      h('div', { class: 'fieldrow' }, h('span', {}, 'Mezcla'), select([['layer', 'La de la capa'], ...BLEND_MODES.map((b) => [b, b])], clip.blend, (v) => { clip.blend = v; }, 'Mezcla del clip')),
+      h('div', { class: 'fieldrow' }, h('span', {}, 'Tamaño'), select(RESIZE, clip.resize, (v) => { clip.resize = v; }, 'Tamaño del clip')),
+      h('div', { class: 'fieldrow' }, h('span', {}, 'Canales'), ['r', 'g', 'b', 'a'].map(channel)),
       slider('Posición X', -this.comp.width, this.comp.width, () => clip.x, (v) => { clip.x = v; }),
       slider('Posición Y', -this.comp.height, this.comp.height, () => clip.y, (v) => { clip.y = v; }),
-      slider('Escala', 0, 5, () => clip.scale, (v) => { clip.scale = v; }),
+      slider('Escala', 0, 10, () => clip.scale, (v) => { clip.scale = v; }, 0.01),
+      slider('Ancho', 0, 10, () => clip.scaleW, (v) => { clip.scaleW = v; }, 0.01),
+      slider('Alto', 0, 10, () => clip.scaleH, (v) => { clip.scaleH = v; }, 0.01),
       slider('Rotación', -3.142, 3.142, () => clip.rotation, (v) => { clip.rotation = v; }),
     ];
   }
@@ -925,6 +1093,16 @@ export class UI {
 
   // ---- Tick visual ----
   tick() {
+    // Mandos movidos por MIDI, por un atajo o por el propio motor. Se omite el que se está arrastrando.
+    if (this.xfInput && Number(this.xfInput.value) !== this.comp.crossfader) this.xfInput.value = this.comp.crossfader;
+    if ((this.ticks = (this.ticks || 0) + 1) % 6 === 0) {
+      for (const input of document.querySelectorAll('#workspace input[type=range]')) {
+        if (!input.current || input.matches(':active')) continue;
+        const v = input.current();
+        if (Math.abs(v - input.shown) > 1e-6) input.sync();
+        input.shown = v;
+      }
+    }
     if (this.beatEl) this.beatEl.classList.toggle('on', this.engine.beat % 1 < 0.15);
     const stats = document.getElementById('stats');
     stats.textContent = `${this.comp.width}×${this.comp.height} · ${Math.round(this.engine.fps)} fps`;
@@ -946,7 +1124,22 @@ export class UI {
   }
 
   handleKey(e) {
-    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    const { shortcuts } = this.app;
+    if (shortcuts.learning) { e.preventDefault(); shortcuts.keyDown(e); return; }
+    // Mientras se escribe, las teclas son texto. Un fader con el foco no bloquea los atajos.
+    const typing = ['SELECT', 'TEXTAREA'].includes(e.target.tagName) || (e.target.tagName === 'INPUT' && !['range', 'checkbox'].includes(e.target.type));
+    if (typing) return;
+    if (shortcuts.keyDown(e)) { e.preventDefault(); return; }
+    if (e.ctrlKey && !e.shiftKey && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) {
+      e.preventDefault();
+      if (e.repeat) return;
+      const cell = this.selectedCell();
+      if (e.code === 'KeyC') this.copyClip(...cell);
+      else if (e.code === 'KeyX') this.cutClip(...cell);
+      else this.pasteClip(...cell);
+      return;
+    }
+    if (e.ctrlKey && !e.shiftKey && e.code === 'KeyK') { e.preventDefault(); insertDeck(this.comp, this.comp.decks.length); this.renderDecks(); this.renderGrid(); return; }
     const n = /^Digit([1-9])$/.exec(e.code);
     if (n && this.sel.clip) {
       const found = findClip(this.comp, this.sel.clip);

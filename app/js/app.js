@@ -1,10 +1,12 @@
 import { Engine } from './engine.js';
-import { isKnownFormat, migrateComposition, newComposition } from './model.js';
+import { isKnownFormat, layerOpacity, migrateComposition, newComposition } from './model.js';
 import { OutputManager } from './output.js';
 import { UI } from './ui.js';
 import { AdvancedOutput } from './advanced-output.js';
 import { parseAvc } from './avc-import.js';
 import { NdiClient, ProgramSender } from './ndi.js';
+import { Commands } from './commands.js';
+import { Shortcuts } from './shortcuts.js';
 
 class App {
   constructor() {
@@ -23,6 +25,9 @@ class App {
       if (!this.advanced.root.hidden) this.advanced.renderPanels();
       this.ui.renderTop();
     };
+    this.commands = new Commands(this);
+    this.shortcuts = new Shortcuts(this.commands, { onChange: () => this.ui?.refreshShortcuts?.() });
+    this.tapTimes = [];
     this.ui = new UI(this);
     this.advanced = new AdvancedOutput(this);
     this.ui.renderAll();
@@ -35,7 +40,10 @@ class App {
     };
     this.ui.refreshDevices();
     navigator.mediaDevices.addEventListener('devicechange', () => this.ui.refreshDevices());
+    this.shortcuts.connectMidi();
     window.addEventListener('keydown', (e) => this.ui.handleKey(e));
+    window.addEventListener('keyup', (e) => this.shortcuts.keyUp(e));
+    window.addEventListener('blur', () => this.shortcuts.releaseAll());
     window.addEventListener('mousedown', (e) => {
       for (const menu of document.querySelectorAll('details.menu[open], details.ao-add[open]')) {
         if (!menu.contains(e.target)) menu.open = false;
@@ -55,6 +63,36 @@ class App {
       if (this.ui.sel.clip === data.id) this.ui.renderProps();
     }
     if (type === 'connect') this.ui.renderGridSoon();
+  }
+
+  // Punto de entrada único de las acciones: botones, teclado, MIDI y pruebas. `value` va de 0 a 1.
+  run(id, value = 1) { return this.commands.run(id, value); }
+
+  onCommand(id) {
+    if (id.startsWith('deck.')) this.ui.renderDecks();
+    if (id.startsWith('bpm.') || id === 'comp.blackout') this.ui.syncClock();
+    if (id.startsWith('clip.') || id.startsWith('comp.')) this.ui.renderProps();
+    if (!id.startsWith('bpm.') && !id.startsWith('crossfader')) this.ui.renderGridSoon();
+  }
+
+  tapTempo(now = performance.now()) {
+    this.tapTimes = this.tapTimes.filter((t) => now - t < 3000);
+    this.tapTimes.push(now);
+    if (this.tapTimes.length < 2) return;
+    const d = (this.tapTimes.at(-1) - this.tapTimes[0]) / (this.tapTimes.length - 1);
+    this.comp.bpm = Math.min(500, Math.max(20, Math.round((60000 / d) * 10) / 10));
+  }
+
+  // Fader Start: al subir la imagen desde 0 lanza el primer clip; al llegar a 0 lo expulsa.
+  setLayerFader(layer, key, value) {
+    const was = layerOpacity(layer);
+    layer[key] = value;
+    const now = layerOpacity(layer);
+    if (!layer.faderStart || key === 'volume') return;
+    if (was === 0 && now > 0 && !layer.activeClip) this.engine.stepClip(layer, 1);
+    else if (now === 0 && layer.activeClip) this.engine.disconnect(layer);
+    else return;
+    this.ui.renderGridSoon();
   }
 
   loop(now) {

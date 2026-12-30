@@ -11,8 +11,9 @@ Software VJ de escritorio, libre y en desarrollo: capas, columnas, cue points, m
 *English summary: REAlumen is an early-alpha, independent open-source VJ application for Windows, built with Electron and WebGL2. This project is AI-managed: its code, tests, documentation and project management are handled by an AI agent (Claude Code, by Anthropic), directed by its human owner, who makes the final decisions. Contributions are welcome. Issues may be written in Spanish or English.*
 
 ## Qué funciona hoy
-- **Composición:** capas, columnas y decks con sus menús, mezclas, opacidad, crossfader, BPM y transiciones.
-- **Clips:** cue points, transporte, BPM sync, disparo normal, toggle y piano, beat snap, autopilot y preview por clip.
+- **Composición:** capas, columnas y decks con sus menús, 59 modos de mezcla, opacidad, crossfader con curvas y mezcla propia, BPM con empuje y metrónomo, y transiciones.
+- **Clips:** cue points, transporte con cinco modos de reproducción, BPM sync, disparo normal, toggle y piano, beat snap, autopilot, preview, y mezcla, tamaño y canales de color por clip.
+- **Control en vivo:** control global de reproducción, negro total y atajos de teclado y MIDI asignables.
 - **Fuentes:** video (H.264, VP9, AV1 y DXV en DXT1 y DXT5), imágenes, audio, generadores, texto, cámaras y capturadoras, y NDI.
 - **Salidas:** varias pantallas, pantalla completa, ventana o NDI; slices con perspectiva, rejilla o Bézier; polígonos; máscaras de entrada y de salida.
 - **Importación:** lee parte de los archivos `.avc` y `AdvancedOutput.xml`.
@@ -53,6 +54,7 @@ npm run selftest
 
 Algunas pruebas son opcionales:
 - `local/checks.json` (no se publica) indica archivos `.avc` y `AdvancedOutput.xml` propios y lo que se espera de ellos.
+- `REALUMEN_SELFTEST_ONLY` corre solo los grupos cuyo nombre coincide con esa expresión regular; por ejemplo, `^control`.
 - `REALUMEN_ORACLE_DIR` apunta a capturas de referencia generadas con las herramientas de `tools/`.
 
 ## Cómo colaborar

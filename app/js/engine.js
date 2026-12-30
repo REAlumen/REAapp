@@ -1,4 +1,6 @@
-﻿import { BLEND_MODES, STILL_DURATION, audioLevels, autopilotColumn, getClip, isStill, layerOpacity, ownActiveClip } from './model.js';
+import {
+  BLEND_MODES, STILL_DURATION, audioLevels, autopilotColumn, crossfadeWeight, getClip, isStill, layerOpacity, ownActiveClip, resizeFactors, startTime,
+} from './model.js';
 import { BLEND_GLSL, EFFECTS, GENERATORS, TRANSITION_START } from './shaders.js';
 import { frameAt, isDxvCodec, openMov, readPcmAudio } from './mov.js';
 
@@ -26,17 +28,26 @@ precision highp float; in vec2 uv; out vec4 o;
 uniform sampler2D tex; uniform float time, beat; uniform vec2 res; uniform float p[8];
 `;
 const TRANSFORM = `${HEADER}
-uniform vec2 srcSize, offset, crop; uniform float scale, rot, opacity;
+uniform vec2 size, offset, crop; uniform vec4 channels; uniform float rot, opacity; // size: tamaño final en píxeles
 void main(){
   vec2 q=(uv-.5)*res-offset; float c=cos(-rot), s=sin(-rot);
-  q=vec2(c*q.x-s*q.y,s*q.x+c*q.y)/max(scale,1e-4);
-  float f=min(res.x/srcSize.x,res.y/srcSize.y); vec2 t=q/(srcSize*f)+.5;
+  q=vec2(c*q.x-s*q.y,s*q.x+c*q.y); vec2 t=q/max(size,vec2(1e-4))+.5;
   if(t.x<0.||t.y<0.||t.x>1.||t.y>1.){o=vec4(0);return;}
-  o=texture(tex,t*crop); o.a*=opacity;
+  o=texture(tex,t*crop); o.rgb*=channels.rgb; o.a=mix(1.,o.a,channels.a)*opacity;
+}`;
+// Compone un color ya mezclado sobre la base, ambos con alfa sin multiplicar.
+const COMPOSE = `
+vec4 compose(vec4 base, vec3 color, float as){
+  float ao=as+base.a*(1.-as);
+  return vec4(ao>0.?(color*as+base.rgb*base.a*(1.-as))/ao:vec3(0),ao);
+}
+vec4 fade(vec4 x, vec4 y, float k){ // fundido que respeta el alfa de cada imagen
+  float al=mix(x.a,y.a,k);
+  return vec4(al>0.?mix(x.rgb*x.a,y.rgb*y.a,k)/al:vec3(0),al);
 }`;
 const BLEND = `${HEADER}
 uniform sampler2D over; uniform int mode; uniform float opacity, gain;
-${BLEND_GLSL}
+${BLEND_GLSL}${COMPOSE}
 // Medido contra la app de referencia: Alpha funde con la opacidad; los demás modos la usan como crossfade
 // (0 = base, 0.5 = mezcla completa, 1 = capa superior).
 void main(){
@@ -48,19 +59,26 @@ void main(){
     vec3 r2=opacity<.5?a.rgb:mix(a.rgb,s,opacity*2.-1.);
     o=vec4(mix(a.rgb,r2,gain),a.a*(1.-.5*(1.-luma(b.rgb))*k*gain)); return;
   }
-  if(mode==0) r=mix(a.rgb,s,opacity);
-  else {
-    vec3 f=mix(a.rgb,blendFn(mode,a.rgb,b.rgb),b.a);
-    r=opacity<.5?mix(a.rgb,f,opacity*2.):mix(f,s,opacity*2.-1.);
-  }
-  o=vec4(mix(a.rgb,r,gain),a.a);
+  if(mode==0){o=compose(a,b.rgb,b.a*opacity*gain); return;}
+  // Donde la base es transparente no hay nada con qué mezclar: queda el color de la capa superior.
+  r=mix(b.rgb,blendFn(mode,a.rgb,b.rgb),a.a);
+  o=opacity<.5?compose(a,r,b.a*opacity*2.*gain):compose(a,mix(r,b.rgb,opacity*2.-1.),b.a*gain);
 }`;
 const COPY = `${HEADER}
 uniform float flip, gain;
 void main(){vec2 v=uv; if(flip>.5)v.y=1.-v.y; vec4 c=texture(tex,v); o=vec4(c.rgb*gain*c.a,1);}`;
 const MIX = `${HEADER}
 uniform sampler2D over; uniform float k;
-void main(){o=mix(texture(tex,uv),texture(over,uv),k);}`;
+uniform int mode;
+${BLEND_GLSL}${COMPOSE}
+// Crossfader y transición entre clips: tex se va y over llega cuando k pasa de 0 a 1.
+void main(){
+  if(mode>=${TRANSITION_START}){o=transition(mode,uv,k); return;}
+  vec4 a=texture(tex,uv), b=texture(over,uv);
+  if(mode==0){o=fade(a,b,k); return;}
+  vec4 f=compose(a,mix(b.rgb,blendFn(mode,a.rgb,b.rgb),a.a),b.a);
+  o=k<.5?fade(a,f,k*2.):fade(f,b,k*2.-1.);
+}`;
 
 export class Engine {
   constructor(canvas, comp, onEvent = () => {}) {
@@ -85,6 +103,9 @@ export class Engine {
     this.pending = [];
     this.time = 0;
     this.beat = 0;
+    // Reloj: pausa, empuje momentáneo del tempo y metrónomo. No se guardan con la composición.
+    this.clock = { paused: false, nudge: 0, metronome: false };
+    this.sidePress = null; // De dónde venía el crossfader al pulsar A o B.
     this.last = performance.now();
     this.fps = 0;
     this.setComposition(comp);
@@ -95,6 +116,8 @@ export class Engine {
     this.runtimes.clear();
     this.layerState.clear();
     this.pending = [];
+    this.sidePress = null;
+    this.sideTarget = null;
     this.previewTarget = null;
     this.comp = comp;
     this.resize();
@@ -171,7 +194,7 @@ export class Engine {
         gl.uniform1i(l, unit++);
       } else if (name === 'p') gl.uniform1fv(l, v);
       else if (name === 'mode') gl.uniform1i(l, v);
-      else if (Array.isArray(v)) gl.uniform2f(l, v[0], v[1]);
+      else if (Array.isArray(v)) gl[`uniform${v.length}fv`](l, v);
       else gl.uniform1f(l, v);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -334,25 +357,29 @@ export class Engine {
     }
   }
 
-  // Mantiene la voz alineada con el transporte: se reinicia si hay salto o cambio de velocidad.
-  // El audio de un <video> solo pasa por Web Audio cuando hace falta panear: así un fallo no lo silencia de entrada.
-  panMedia(rt, pan) {
-    if (!rt.panner && pan === 0) return;
+  // El audio de un <video> solo pasa por Web Audio cuando hace falta panear o subir de 0 dB: así un fallo no lo
+  // silencia de entrada.
+  mediaAudio(rt, volume, pan) {
+    rt.media.volume = Math.min(1, volume);
+    if (!rt.panner && pan === 0 && volume <= 1) return;
     if (!rt.panner) {
       try {
         this.audio ??= new AudioContext();
         const src = this.audio.createMediaElementSource(rt.media);
         rt.panner = this.audio.createStereoPanner();
-        src.connect(rt.panner).connect(this.audio.destination);
+        rt.boost = this.audio.createGain();
+        src.connect(rt.boost).connect(rt.panner).connect(this.audio.destination);
       } catch (err) {
         rt.panner = { pan: { value: 0 }, failed: err.message };
         console.warn('Paneo no disponible:', err.message);
       }
     }
     rt.panner.pan.value = pan;
+    if (rt.boost) rt.boost.gain.value = Math.max(1, volume);
     if (this.audio?.state === 'suspended') this.audio.resume();
   }
 
+  // Mantiene la voz alineada con el transporte: se reinicia si hay salto o cambio de velocidad.
   stepAudio(rt, rate, dir, volume, pan = 0) {
     if (!rt.audioBuffer) return;
     const now = this.audio.currentTime;
@@ -579,6 +606,7 @@ export class Engine {
 
   forget(clip) {
     if (this.previewTarget?.clip === clip) this.setPreview(null);
+    for (const st of this.layerState.values()) if (st.prev === clip) { st.prev = null; st.fading = false; }
     for (const key of [clip.id, `preview:${clip.id}`]) {
       const rt = this.runtimes.get(key);
       if (rt) { this.disposeRuntime(rt); this.runtimes.delete(key); }
@@ -599,27 +627,45 @@ export class Engine {
 
   connect(layer, clip) {
     const st = this.state(layer);
-    if (st.clip && st.clip !== clip && layer.transition > 0) {
-      st.prev = st.clip; st.fadeStart = this.time;
-    } else if (st.clip && st.clip !== clip) {
-      this.pause(st.clip);
-    }
+    const from = st.clip ? this.runtime(st.clip) : null;
+    const again = st.clip === clip;
+    if (!again) this.startFade(st);
     st.clip = clip;
     layer.activeClip = clip.id;
     const rt = this.runtime(clip);
     if (rt.live && rt.error) { this.closeLive(rt); rt.error = null; }
-    const { in: i } = clip.transport;
-    rt.t = i * rt.dur;
+    rt.t = startTime(clip.transport, rt.dur, rt.t, !again && from && !from.live ? from.t : null);
+    rt.beat = Math.floor(this.beat);
     rt.dir = clip.transport.dir || 1;
     if (rt.media) { try { rt.media.currentTime = rt.t; } catch { /* metadatos aún no listos */ } }
     this.onEvent('connect', { layer, clip });
+  }
+
+  // El clip que sonaba pasa a ser el saliente: se ve hasta que termina la transición o, sin transición, hasta que
+  // el nuevo tiene su primer cuadro, para que la salida no quede en negro mientras carga.
+  startFade(st) {
+    if (st.prev) this.pause(st.prev);
+    st.prev = st.clip;
+    st.fading = true;
+    st.fadeStart = this.time;
+    st.waitUntil = this.time + 2;
+  }
+
+  // Expulsa el clip de la capa con su transición. disconnect lo corta en seco (por ejemplo, al borrarlo).
+  eject(layer) {
+    const st = this.state(layer);
+    if (!st.clip) return;
+    this.startFade(st);
+    st.clip = null;
+    layer.activeClip = null;
+    this.onEvent('connect', { layer, clip: null });
   }
 
   disconnect(layer) {
     const st = this.state(layer);
     if (st.clip) this.pause(st.clip);
     if (st.prev) this.pause(st.prev);
-    st.clip = null; st.prev = null;
+    st.clip = null; st.prev = null; st.fading = false;
     layer.activeClip = null;
     this.onEvent('connect', { layer, clip: null });
   }
@@ -632,16 +678,98 @@ export class Engine {
 
   state(layer) {
     let st = this.layerState.get(layer.id);
-    if (!st) { st = { clip: null, prev: null, fadeStart: 0 }; this.layerState.set(layer.id, st); }
+    if (!st) { st = { clip: null, prev: null, fading: false, fadeStart: 0, waitUntil: 0 }; this.layerState.set(layer.id, st); }
     return st;
   }
 
+  // ---- Control global ----
+  // Clips del deck a la vista que tiene una capa, por columna.
+  layerColumns(layer) {
+    const cols = [];
+    for (let c = 0; c < this.comp.columns; c++) if (getClip(this.comp, layer.id, c)) cols.push(c);
+    return cols;
+  }
+
+  // Dispara el clip siguiente (1) o anterior (-1) de la capa, saltando celdas vacías.
+  stepClip(layer, d) {
+    const cols = this.layerColumns(layer);
+    if (!cols.length) return;
+    const i = cols.findIndex((c) => getClip(this.comp, layer.id, c).id === layer.activeClip);
+    const next = i < 0 ? (d > 0 ? 0 : cols.length - 1) : (i + d + cols.length) % cols.length;
+    this.trigger(layer, getClip(this.comp, layer.id, cols[next]));
+  }
+
+  stepColumn(d) {
+    const n = this.comp.columns;
+    const from = this.column ?? (d > 0 ? -1 : n);
+    this.triggerColumn(((from + d) % n + n) % n);
+  }
+
+  ejectAll() {
+    for (const layer of this.comp.layers) this.eject(layer);
+  }
+
+  // Cambia el transporte de todos los clips que suenan: -1, 0, 1 o 'random'.
+  globalTransport(mode) {
+    for (const layer of this.comp.layers) {
+      const { clip } = this.state(layer);
+      if (!clip) continue;
+      const rt = this.runtime(clip);
+      if (mode === 'random') { clip.transport.loop = 'random'; if (clip.transport.dir === 0) clip.transport.dir = 1; } else clip.transport.dir = mode;
+      rt.dir = clip.transport.dir || 1;
+    }
+  }
+
+  // Botones A y B del crossfader. Medido: Cut va y se queda; Cut & Return vuelve con la segunda pulsación;
+  // Jump dura mientras se mantiene; Fade recorre una unidad de fase por segundo.
+  pressSide(side, down = true) {
+    const { comp } = this;
+    const to = side === 'A' ? -1 : 1;
+    const { behaviour } = comp.xfade;
+    if (!down) {
+      if (behaviour === 'jump' && this.sidePress?.to === to) { comp.crossfader = this.sidePress.from; this.sidePress = null; }
+      return;
+    }
+    this.sideTarget = null;
+    if (behaviour === 'fade') { this.sideTarget = to; return; }
+    if (behaviour === 'return' && this.sidePress?.to === to && comp.crossfader === to) {
+      comp.crossfader = this.sidePress.from;
+      this.sidePress = null;
+      return;
+    }
+    this.sidePress = behaviour === 'cut' ? null : { to, from: comp.crossfader };
+    comp.crossfader = to;
+  }
+
+  // Mover el fader a mano manda sobre lo que hubieran dejado pendiente los botones.
+  setCrossfader(phase) {
+    this.sidePress = null;
+    this.sideTarget = null;
+    this.comp.crossfader = Math.min(1, Math.max(-1, phase));
+  }
+
+  // Clic del metrónomo, más agudo en el primer pulso del compás.
+  tick(beat) {
+    this.audio ??= new AudioContext();
+    if (this.audio.state === 'suspended') this.audio.resume();
+    const osc = this.audio.createOscillator();
+    const gain = this.audio.createGain();
+    const at = this.audio.currentTime;
+    osc.frequency.value = beat % 4 === 0 ? 1600 : 1000;
+    gain.gain.setValueAtTime(0.25, at);
+    gain.gain.exponentialRampToValueAtTime(0.001, at + 0.05);
+    osc.connect(gain).connect(this.audio.destination);
+    osc.start(at);
+    osc.stop(at + 0.06);
+  }
+
   triggerColumn(column) {
+    this.column = column;
     for (const layer of this.comp.layers) {
       if (layer.ignoreColumn) continue;
       const clip = getClip(this.comp, layer.id, column);
       if (clip) this.trigger(layer, clip);
-      else this.disconnect(layer);
+      else this.eject(layer);
     }
   }
 
@@ -672,21 +800,24 @@ export class Engine {
     if (isStill(clip.source)) rt.dur = stillDuration(clip);
     const lo = tr.in * rt.dur;
     const hi = Math.max(tr.out * rt.dur, lo + 0.001);
-    const rate = tr.mode === 'bpm' ? rt.dur / Math.max(0.25, tr.beats * 60 / this.comp.bpm) : tr.speed;
+    const rate = tr.mode === 'bpm' ? rt.dur / Math.max(0.25, tr.beats * 60 / this.comp.bpm) : tr.speed * this.comp.speed;
     const dir = tr.dir === 0 ? 0 : rt.dir;
     rt.t += dt * rate * dir;
     let wrapped = false;
+    const jump = () => { rt.t = lo + Math.random() * (hi - lo) * 0.999; if (rt.media && rt.ready) rt.media.currentTime = rt.t; };
+    // Medido: el modo aleatorio salta a otro punto en cada pulso.
+    if (tr.loop === 'random' && dir !== 0 && Math.floor(this.beat) !== rt.beat) { rt.beat = Math.floor(this.beat); jump(); }
     if (rt.t >= hi || rt.t < lo) {
       wrapped = true;
-      if (tr.loop === 'loop') rt.t = dir >= 0 ? lo + (rt.t - hi) % (hi - lo) : hi - (lo - rt.t) % (hi - lo);
+      if (tr.loop === 'random') jump();
+      else if (tr.loop === 'loop') rt.t = dir >= 0 ? lo + (rt.t - hi) % (hi - lo) : hi - (lo - rt.t) % (hi - lo);
       else if (tr.loop === 'bounce') { rt.dir = -rt.dir; rt.t = Math.min(hi, Math.max(lo, rt.t)); }
       else rt.t = Math.min(hi - 0.001, Math.max(lo, rt.t));
     }
     const levels = audioLevels(this.comp, layer, clip, gain);
     if (rt.media && rt.ready) {
       const m = rt.media;
-      m.volume = levels.volume;
-      this.panMedia(rt, levels.pan);
+      this.mediaAudio(rt, levels.volume, levels.pan);
       if (dir > 0 && rate > 0) {
         m.playbackRate = Math.min(16, Math.max(0.0625, rate));
         if (m.paused) m.play().catch(() => {});
@@ -697,18 +828,22 @@ export class Engine {
       }
     }
     this.stepAudio(rt, rate, dir, levels.volume, levels.pan);
-    if (wrapped && !rt.preview && tr.loop !== 'bounce') this.autopilot(layer, clip);
+    // Solo el clip al aire decide qué sigue: el saliente de una transición ya no.
+    if (wrapped && !rt.preview && tr.loop !== 'bounce' && this.state(layer).clip === clip) {
+      if (!this.autopilot(layer, clip) && tr.loop === 'clear') this.eject(layer);
+    }
     return rt;
   }
 
   autopilot(layer, clip) {
     const { comp } = this;
     const deck = comp.decks[comp.activeDeck];
-    const cols = [];
-    for (let c = 0; c < comp.columns; c++) if (deck.clips[`${layer.id}:${c}`]) cols.push(c);
+    const cols = this.layerColumns(layer);
     const current = cols.find((c) => deck.clips[`${layer.id}:${c}`] === clip);
     const target = autopilotColumn(layer.autopilot || 'off', clip.autopilot, cols, current);
-    if (target !== null) this.connect(layer, deck.clips[`${layer.id}:${target}`]);
+    if (target === null) return false;
+    this.connect(layer, deck.clips[`${layer.id}:${target}`]);
+    return true;
   }
 
   // ---- Render ----
@@ -797,12 +932,52 @@ export class Engine {
     if (!src) return null;
     const out = this.acquire();
     this.clear(out);
+    const mode = layer.autoSize && layer.autoSize !== 'off' ? layer.autoSize : clip.resize;
+    const [fx, fy] = resizeFactors(mode, src.w, src.h, this.comp.width, this.comp.height);
+    const ch = clip.channels;
     this.use(this.program('transform', TRANSFORM), out, {
-      tex: src.target || { tex: src.tex }, srcSize: [src.w, src.h], offset: [clip.x, clip.y], crop: src.crop || [1, 1],
-      scale: clip.scale, rot: clip.rotation, opacity: clip.opacity,
+      tex: src.target || { tex: src.tex }, offset: [clip.x, clip.y], crop: src.crop || [1, 1],
+      size: [src.w * fx * clip.scale * clip.scaleW, src.h * fy * clip.scale * clip.scaleH],
+      channels: [ch.r, ch.g, ch.b, ch.a].map(Number), rot: clip.rotation, opacity: clip.opacity,
     });
     if (src.target) this.release(src.target);
     return this.applyEffects(out, clip.effects);
+  }
+
+  // Imagen de la capa con su transición en curso: el clip saliente se funde con el que llega (o con nada).
+  renderLayer(layer, dt, gain) {
+    const st = this.state(layer);
+    const tex = st.clip ? this.renderClip(layer, st.clip, dt, gain) : null;
+    if (!st.fading) return tex;
+    const waiting = st.clip && !tex && !this.runtime(st.clip).error && this.time < st.waitUntil;
+    if (waiting) st.fadeStart = this.time;
+    const k = layer.transition > 0 ? (this.time - st.fadeStart) / layer.transition : 1;
+    if (!waiting && k >= 1) {
+      if (st.prev) this.pause(st.prev);
+      st.prev = null;
+      st.fading = false;
+      return tex;
+    }
+    const old = st.prev ? this.renderClip(layer, st.prev, dt, gain * (1 - Math.min(1, waiting ? 0 : k))) : null;
+    if (waiting) return old;
+    if (!old && !tex) return null;
+    const blank = () => { const t = this.acquire(); this.clear(t); return t; };
+    const from = old || blank();
+    const to = tex || blank();
+    const mixed = this.acquire();
+    this.use(this.program('mix', MIX), mixed, { tex: from, over: to, k, mode: Math.max(0, BLEND_MODES.indexOf(layer.transitionBlend)) });
+    this.release(from);
+    this.release(to);
+    return mixed;
+  }
+
+  // Dibuja `tex` sobre `base` y libera ambas.
+  stack(base, tex, mode, opacity) {
+    const next = this.acquire();
+    this.use(this.program('blend', BLEND), next, { tex: base, over: tex, mode, opacity, gain: 1 });
+    this.release(base);
+    this.release(tex);
+    return next;
   }
 
   frame(now = performance.now()) {
@@ -811,7 +986,14 @@ export class Engine {
     this.last = now;
     this.fps = this.fps * 0.95 + (dt > 0 ? 1 / dt : 0) * 0.05;
     this.time += dt;
-    this.beat += dt * comp.bpm / 60;
+    const before = Math.floor(this.beat);
+    if (!this.clock.paused) this.beat += dt * comp.bpm * (1 + this.clock.nudge) / 60;
+    if (this.clock.metronome && Math.floor(this.beat) !== before) this.tick(Math.floor(this.beat));
+    if (this.sideTarget !== null) {
+      const d = this.sideTarget - comp.crossfader;
+      comp.crossfader = Math.abs(d) <= dt ? this.sideTarget : comp.crossfader + Math.sign(d) * dt;
+      if (comp.crossfader === this.sideTarget) this.sideTarget = null;
+    }
     this.pending = this.pending.filter((q) => {
       if (this.beat < q.at) return true;
       this.connect(q.layer, q.clip);
@@ -822,33 +1004,21 @@ export class Engine {
     let base = this.acquire();
     this.clear(base, 1); // La composición parte de negro opaco.
     const anySolo = comp.layers.some((l) => l.solo);
-    const x = comp.crossfader;
+    // Medido: las capas de A y de B se componen aparte y se funden según la curva; el resultado entra a la altura
+    // de la capa con lado más baja. Las capas sin lado que están por encima se dibujan después.
+    const toB = crossfadeWeight(comp.crossfader, comp.xfade.curve);
+    const sides = { A: null, B: null };
+    const above = [];
     const tapped = new Set();
     for (const screen of comp.screens) {
       for (const s of screen.slices) if (s.inputSource?.type === 'layer') tapped.add(s.inputSource.layer);
     }
     for (const id of this.layerTaps.keys()) if (!tapped.has(id)) this.layerTaps.delete(id);
     for (const layer of comp.layers) {
-      const st = this.state(layer);
-      const sideGain = layer.side === 'A' ? Math.min(1, 1 - x) : layer.side === 'B' ? Math.min(1, 1 + x) : 1;
+      // El audio de cada lado llega entero hasta el centro y baja al pasar al otro (sin medir).
+      const sideGain = layer.side === 'A' ? Math.min(1, 2 - 2 * toB) : layer.side === 'B' ? Math.min(1, 2 * toB) : 1;
       const visible = !layer.bypass && (!anySolo || layer.solo);
-      const gain = visible ? sideGain : 0;
-      let tex = st.clip ? this.renderClip(layer, st.clip, dt, gain) : null;
-      if (st.prev) {
-        const k = layer.transition > 0 ? (this.time - st.fadeStart) / layer.transition : 1;
-        if (k >= 1 || !tex) {
-          this.pause(st.prev);
-          st.prev = null;
-        } else {
-          const old = this.renderClip(layer, st.prev, dt, gain * (1 - k));
-          if (old) {
-            const mixed = this.acquire();
-            this.use(this.program('mix', MIX), mixed, { tex: old, over: tex, k });
-            this.release(old); this.release(tex);
-            tex = mixed;
-          }
-        }
-      }
+      let tex = this.renderLayer(layer, dt, visible && !comp.bypass ? sideGain : 0);
       if (!tex) {
         if (tapped.has(layer.id)) this.tapLayer(layer, null, visible);
         continue;
@@ -856,24 +1026,34 @@ export class Engine {
       tex = this.applyEffects(tex, layer.effects);
       if (tapped.has(layer.id)) this.tapLayer(layer, tex, visible);
       if (this.previewTarget?.kind === 'layer' && this.previewTarget.layer === layer) this.showPreview(tex);
-      if (visible && gain > 0) {
-        const next = this.acquire();
-        this.use(this.program('blend', BLEND), next, {
-          tex: base, over: tex, mode: Math.max(0, BLEND_MODES.indexOf(layer.blend)), opacity: layerOpacity(layer), gain,
-        });
-        this.release(base);
-        base = next;
-      }
-      this.release(tex);
+      if (!visible) { this.release(tex); continue; }
+      const st = this.state(layer);
+      const own = (st.clip || st.prev)?.blend;
+      const mode = Math.max(0, BLEND_MODES.indexOf(own && own !== 'layer' ? own : layer.blend));
+      if (layer.side) {
+        if (!sides[layer.side]) { sides[layer.side] = this.acquire(); this.clear(sides[layer.side]); }
+        sides[layer.side] = this.stack(sides[layer.side], tex, mode, layerOpacity(layer));
+      } else if (sides.A || sides.B) above.push([tex, mode, layerOpacity(layer)]);
+      else base = this.stack(base, tex, mode, layerOpacity(layer));
+    }
+    if (sides.A || sides.B) {
+      for (const s of ['A', 'B']) if (!sides[s]) { sides[s] = this.acquire(); this.clear(sides[s]); }
+      const mixed = this.acquire();
+      this.use(this.program('mix', MIX), mixed, { tex: sides.A, over: sides.B, k: toB, mode: Math.max(0, BLEND_MODES.indexOf(comp.xfade.blend)) });
+      this.release(sides.A);
+      this.release(sides.B);
+      base = this.stack(base, mixed, 0, 1);
+      for (const [tex, mode, opacity] of above) base = this.stack(base, tex, mode, opacity);
     }
     base = this.applyEffects(base, comp.effects);
+    const out = comp.bypass ? 0 : comp.opacity * comp.master;
     if (this.programTap) {
       const program = this.acquire();
-      this.use(this.program('copy', COPY), program, { tex: base, flip: 0, gain: comp.opacity });
+      this.use(this.program('copy', COPY), program, { tex: base, flip: 0, gain: out });
       this.programTap(program);
       this.release(program);
     }
-    this.use(this.program('copy', COPY), null, { tex: base, flip: 1, gain: comp.opacity });
+    this.use(this.program('copy', COPY), null, { tex: base, flip: 1, gain: out });
     this.release(base);
     if (this.previewTarget?.kind === 'comp') this.drawPreviewFromCanvas();
     for (const rt of this.runtimes.values()) {

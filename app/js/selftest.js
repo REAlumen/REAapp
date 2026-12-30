@@ -1,10 +1,11 @@
-﻿// Prueba end-to-end dentro de la app real. Se ejecuta con `npm run selftest`.
+// Prueba end-to-end dentro de la app real. Se ejecuta con `npm run selftest`.
 import { newClip, newMask, setClip, sourceFromPath, rect } from './model.js';
 import { parseAdvancedOutput, parseAvc } from './avc-import.js';
 import { rasterizeMasks } from './output.js';
 import { bezierFromCorners } from './warp.js';
 import { groupBounds, moveInStack, reshapeMask } from './slice-ops.js';
 import { removeLayer as removeLayerOp, setCompositionSize } from './grid-ops.js';
+import { runLive } from './selftest-live.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -12,7 +13,10 @@ export async function run(options = {}) {
   const app = window.realumen;
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: !!ok, detail: String(detail) });
+  // REALUMEN_SELFTEST_ONLY corre solo los grupos cuyo nombre coincide.
+  const only = options.only && new RegExp(options.only);
   const attempt = async (name, fn) => {
+    if (only && !only.test(name)) return;
     try { await fn(); } catch (err) { check(name, false, err.stack || err.message); }
   };
   app.setComposition((await import('./model.js')).newComposition());
@@ -1027,6 +1031,8 @@ export async function run(options = {}) {
     await window.native.selftestShot('02-tarjeta-grafica.png');
     overlay?.remove();
   });
+
+  await runLive({ app, check, attempt });
 
   const failed = checks.filter((c) => !c.ok).length;
   return { total: checks.length, failed, checks };

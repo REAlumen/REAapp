@@ -23,7 +23,7 @@ export function newLayer(i) {
   return {
     // Valores por defecto declarados en los .avc de la app de referencia: mezcla Add y opacidad 0.5 (mezcla completa).
     id: uid(), name: `Layer ${i + 1}`, opacity: 0.5, volume: 1, bypass: false, solo: false,
-    blend: 'Add', side: '', transition: 0, effects: [], activeClip: null, autopilot: 'off', master: 1, pan: 0,
+    blend: 'Add', side: '', transition: 0, transitionBlend: 'Alpha', autoSize: 'off', effects: [], activeClip: null, autopilot: 'off', master: 1, pan: 0,
   };
 }
 
@@ -32,11 +32,49 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : 
 // El Master del layer ajusta a la vez la opacidad (fader V) y el volumen (fader A).
 export const layerOpacity = (layer) => clamp(layer.opacity * (layer.master ?? 1), 0, 1);
 
+// El clip admite hasta +12 dB; capa y composición solo atenúan (rangos leídos de la API de la app de referencia).
+export const MAX_CLIP_VOLUME = 10 ** (12 / 20);
+
 export function audioLevels(comp, layer, clip, gain = 1) {
   return {
-    volume: clamp(clip.volume * layer.volume * (layer.master ?? 1) * comp.volume * gain, 0, 1),
-    pan: clamp((clip.pan ?? 0) + (layer.pan ?? 0), -1, 1),
+    volume: clamp(clip.volume * layer.volume * (layer.master ?? 1) * comp.volume * (comp.master ?? 1) * gain, 0, MAX_CLIP_VOLUME),
+    pan: clamp((clip.pan ?? 0) + (layer.pan ?? 0) + (comp.pan ?? 0), -1, 1),
   };
+}
+
+// Peso del lado B del crossfader según la fase (-1 = A, 1 = B). Medido por NDI: Linear es una recta; Gentle,
+// medio coseno; Fast, el mismo coseno comprimido entre -0.5 y 0.5; Cut cambia en el centro.
+export function crossfadeWeight(phase, curve = 'linear') {
+  const t = clamp((phase + 1) / 2, 0, 1);
+  const cosine = (x) => (1 - Math.cos(Math.PI * clamp(x, 0, 1))) / 2;
+  if (curve === 'cut') return phase >= 0 ? 1 : 0;
+  if (curve === 'gentle') return cosine(t);
+  if (curve === 'fast') return cosine((t - 0.25) * 2);
+  return t;
+}
+
+// Factores de escala horizontal y vertical para encajar un medio en la composición.
+export function resizeFactors(mode, sw, sh, cw, ch) {
+  const x = cw / Math.max(1, sw);
+  const y = ch / Math.max(1, sh);
+  if (mode === 'original') return [1, 1];
+  if (mode === 'stretch') return [x, y];
+  const f = mode === 'fill' ? Math.max(x, y) : Math.min(x, y);
+  return [f, f];
+}
+
+// Mezclas del crossfader y de las transiciones de capa: las mismas de la capa sin las de prefijo "50".
+export const MIX_MODES = BLEND_MODES.filter((b) => !b.startsWith('50 '));
+
+// Segundo desde el que arranca un clip al dispararse. `left` es donde quedó y `previous`, el tiempo del clip que
+// sonaba en la capa (null si no había). Un clip que terminó vuelve a empezar.
+export function startTime(transport, dur, left, previous) {
+  const lo = transport.in * dur;
+  const hi = transport.out * dur;
+  const inside = (t) => Number.isFinite(t) && t >= lo && t < hi - 0.02;
+  if (transport.away === 'continue' && inside(left)) return left;
+  if (transport.away === 'relative' && previous !== null && inside(previous)) return previous;
+  return lo;
 }
 
 // Volumen lineal mostrado en decibelios, como en los paneles de la app de referencia.
@@ -53,7 +91,9 @@ export function newClip(source, name) {
     id: uid(), name, source, opacity: 1, volume: 1, pan: 0, x: 0, y: 0, scale: 1, rotation: 0,
     // autopilot del clip: 'layer' sigue la dirección elegida en el layer.
     effects: [], cues: [], trigger: 'normal', beatSnap: 0, autopilot: 'layer',
-    transport: { mode: 'timeline', speed: 1, dir: 1, loop: 'loop', beats: 16, in: 0, out: 1, duration: STILL_DURATION },
+    // blend 'layer' usa la mezcla de la capa; channels apaga canales de color o ignora el alfa del medio.
+    blend: 'layer', resize: 'fit', scaleW: 1, scaleH: 1, channels: { r: true, g: true, b: true, a: true },
+    transport: { mode: 'timeline', speed: 1, dir: 1, loop: 'loop', away: 'restart', beats: 16, in: 0, out: 1, duration: STILL_DURATION },
   };
 }
 
@@ -129,10 +169,17 @@ export function migrateComposition(comp) {
   // Archivos creados cuando la app se llamaba de otra forma.
   comp.format = 'realumen-1';
   if (['Prisma VJ', 'Realumen'].includes(comp.ndiOutput?.name)) comp.ndiOutput.name = 'REAlumen';
+  comp.master ??= 1;
+  comp.speed ??= 1;
+  comp.pan ??= 0;
+  comp.bypass ??= false;
+  comp.xfade = { ...defaultCrossfade(), ...comp.xfade };
   // Antes el autopilot solo existía en el clip; ahora el layer lo enciende y el clip elige la acción.
   for (const layer of comp.layers || []) {
     layer.master ??= 1;
     layer.pan ??= 0;
+    layer.transitionBlend ??= 'Alpha';
+    layer.autoSize ??= 'off';
     if (layer.autopilot) continue;
     const clips = (comp.decks || []).flatMap((d) => Object.entries(d.clips).filter(([k]) => k.startsWith(`${layer.id}:`)).map(([, c]) => c));
     layer.autopilot = clips.find((c) => ['next', 'prev', 'random'].includes(c.autopilot))?.autopilot || 'off';
@@ -142,6 +189,12 @@ export function migrateComposition(comp) {
       if (!clip.autopilot || clip.autopilot === 'off') clip.autopilot = 'layer';
       clip.transport.duration ??= STILL_DURATION;
       clip.pan ??= 0;
+      clip.blend ??= 'layer';
+      clip.resize ??= 'fit';
+      clip.scaleW ??= 1;
+      clip.scaleH ??= 1;
+      clip.channels = { r: true, g: true, b: true, a: true, ...clip.channels };
+      clip.transport.away ??= 'restart';
     }
   }
   for (const screen of comp.screens || []) {
@@ -175,12 +228,15 @@ export function migrateComposition(comp) {
   return comp;
 }
 
+export const defaultCrossfade = () => ({ blend: 'Alpha', behaviour: 'cut', curve: 'linear' });
+
 export function newComposition() {
   const width = 1920;
   const height = 1080;
   const layers = [newLayer(0), newLayer(1), newLayer(2)];
   return {
     format: 'realumen-1', name: 'Composición', width, height, bpm: 120, opacity: 1, volume: 1, crossfader: 0,
+    master: 1, speed: 1, pan: 0, bypass: false, xfade: defaultCrossfade(),
     description: '', columns: 9, columnInfo: [], layers, effects: [], activeDeck: 0,
     decks: [{ id: uid(), name: 'Deck 1', clips: {} }, { id: uid(), name: 'Deck 2', clips: {} }],
     screens: [newScreen(1, width, height)],

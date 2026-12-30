@@ -213,6 +213,7 @@ async function runSelftest() {
     video: process.env.REALUMEN_TEST_VIDEO,
     dxvFiles: process.env.REALUMEN_TEST_DXV ? JSON.parse(process.env.REALUMEN_TEST_DXV) : [],
     oracleDir: process.env.REALUMEN_ORACLE_DIR,
+    only: process.env.REALUMEN_SELFTEST_ONLY,
     localChecks: readLocalChecks(),
   });
   const result = await wc.executeJavaScript(`import("app://local/js/selftest.js").then((m) => m.run(${options}))`);
@@ -299,10 +300,12 @@ ipcMain.handle('relaunch', () => {
 
 app.whenReady().then(() => {
   protocol.handle('app', handleProtocol);
-  // Cámaras y capturadoras: solo la propia app puede pedirlas.
+  // Cámaras, capturadoras y controladores MIDI: solo la propia app puede pedirlos.
+  // Electron pide 'midiSysex' para cualquier acceso MIDI, aunque la app no solicite mensajes de sistema.
+  const allowed = new Set(['media', 'midi', 'midiSysex']);
   const isApp = (url) => (url || '').startsWith('app://local');
-  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => callback(permission === 'media' && isApp(wc.getURL())));
-  session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => permission === 'media' && isApp(origin));
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => callback(allowed.has(permission) && isApp(wc.getURL())));
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => allowed.has(permission) && isApp(origin));
   powerSaveBlocker.start('prevent-display-sleep');
   createWindow();
   if (process.argv.includes('--selftest')) {

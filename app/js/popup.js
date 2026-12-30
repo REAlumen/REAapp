@@ -49,8 +49,8 @@ export function popup(x, y, items) {
 }
 
 // Diálogo modal con formulario: `build` devuelve los campos y `apply` los aplica.
-export function dialog(title, fields, { okLabel = 'Aplicar', onApply }) {
-  const close = () => { overlay.remove(); };
+export function dialog(title, fields, { okLabel = 'Aplicar', onApply, onClose }) {
+  const close = () => { overlay.remove(); onClose?.(); };
   const form = el('form', {
     class: 'dialog', onSubmit: (e) => {
       e.preventDefault();

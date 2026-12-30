@@ -178,3 +178,14 @@ h3 { margin: 10px 0 4px; font-size: 11px; color: var(--muted); text-transform: u
 .menu-list hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; width: 100%; }
 .hint { color: var(--muted); padding: 4px 0; }
 .identify { position: fixed; inset: 0; }
+
+/* Cabecera de la composición, navegación de clips y atajos. */
+.layerhead .mixcol { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.layerhead .mixcol select { width: 100%; flex: none; }
+.layerhead .mixcol .row { margin: 0; }
+.shortcuts .dialog { width: min(620px, 92vw); }
+.shortcuts select { width: 100%; height: 190px; }
+.shortcut-list { max-height: 30vh; overflow-y: auto; }
+.shortcut-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.shortcut-row span { flex: 1; }
+.shortcut-row.twice span:first-child { color: #ff6b5e; }

@@ -7,19 +7,26 @@
     "Re-Synchronize BPM clock", "Video Effects", "Bypass Effect", "Remove Effect", "Composition Panel", "Composition Name",
     "Active Layer Panel", "Layer Name", "Active Clip Tab", "Clip Name", "Transport Mode", "Clip Transport Controls", "Timeline",
     "Timeline Speed", "BPM Speed", "Play Forwards", "Play Backwards", "Pause Playback", "Loop", "Bounce", "Play Once",
-    "Cue Points", "Set Cue Point", "Jump to Cue Point", "Duration", "Sources", "Composition Size in Pixels", "Add Screen", "Add Slice",
-    "Add Mask", "Screen", "Delete Screen", "Enable Slice", "Slice", "Delete Slice", "Mask", "Enable Mask", "Delete Mask",
-    "Input Mask", "Add Input Mask", "Input Selection", "Output Transformation", "Name", "Select Device", "Screen Width and Height",
-    "Opacity", "Soft Edge", "Invert Mask", "Piano Mode", "Trigger mode", "Add Polygon",
-    "Auto Pilot", "Autopilot", "Autopilot Action", "Auto Pilot Play Forwards", "Auto Pilot Play Backwards",
-    "Auto Pilot Pause", "Auto Pilot Play Random", "Layer Master", "Audio Volume"
+    "Cue Points", "Set Cue Point", "Jump to Cue Point", "Duration", "Sources", "Composition Size in Pixels", "Add Screen",
+    "Add Slice", "Add Mask", "Screen", "Delete Screen", "Enable Slice", "Slice", "Delete Slice", "Mask", "Enable Mask",
+    "Delete Mask", "Input Mask", "Add Input Mask", "Input Selection", "Output Transformation", "Name", "Select Device",
+    "Screen Width and Height", "Opacity", "Soft Edge", "Invert Mask", "Piano Mode", "Trigger mode", "Add Polygon", "Auto Pilot",
+    "Autopilot", "Autopilot Action", "Auto Pilot Play Forwards", "Auto Pilot Play Backwards", "Auto Pilot Pause",
+    "Auto Pilot Play Random", "Layer Master", "Audio Volume", "Clear All Layers", "Clear All of theLayers", "Master Bypass",
+    "Master Speed", "Global Play Forward", "Global Play Backward", "Global Pause", "Global Play Random",
+    "Trigger Previous Column", "Trigger Next Column", "Trigger Previous Clip", "Trigger Next Clip", "Select Transition",
+    "Fade to Bus", "Select Previous Deck", "Select Next Deck", "BPM Adjust", "BPM Nudge Up / Down", "Pause BPM clock",
+    "Metronome", "Random Playback", "Play Once and Hold", "Restart", "Continue", "Relative", "Toggle Color Channel",
+    "Alpha Channel", "Override Layer Blend Mode", "Maximize Video", "Crossfader Curve", "Crossfader Behaviour",
+    "Crossfader Blend Mode", "Auto Size", "Clip Blend Mode", "Audio Pan", "Input Bypass/Solo"
   ],
   "partial": [
-    "Monitors", "Common", "Audio", "Video", "Current Clip", "Speed", "Generator Parameter",
-    "Parameter", "Parameter Value", "Toggle Parameter", "Choice Parameter", "File Browser", "Audio and Video Effects",
-    "Clip Video", "Clip Audio", "Transition", "Draw Mask", "Draw Input Mask",
-    "Enable Input Mask", "Delete Slice Input Mask", "Composition Settings", "Color Compensation", "Soft Edge Gamma",
-    "Camera Input Settings", "Output Width and Height", "Output X and Y Position", "Horizontal Slice Warp Points",
-    "Vertical Slice Warp Points", "Slice Point Mode", "Edit Points Mode", "Input Source", "Clip Blend Mode", "Enable Screen"
+    "Monitors", "Common", "Audio", "Video", "Current Clip", "Speed", "Generator Parameter", "Parameter", "Parameter Value",
+    "Toggle Parameter", "Choice Parameter", "File Browser", "Audio and Video Effects", "Clip Video", "Clip Audio", "Transition",
+    "Draw Mask", "Draw Input Mask", "Enable Input Mask", "Delete Slice Input Mask", "Composition Settings", "Color Compensation",
+    "Soft Edge Gamma", "Camera Input Settings", "Output Width and Height", "Output X and Y Position",
+    "Horizontal Slice Warp Points", "Vertical Slice Warp Points", "Slice Point Mode", "Edit Points Mode", "Input Source",
+    "Enable Screen", "Keyboard, MIDI, OSC and DMX Shortcuts", "Shortcut List", "Shortcut Target",
+    "MIDI Message", "MIDI Devices", "Clip Menu", "Composition Menu", "Layer Menu", "AV Master", "Duration Ajdustments"
   ]
 }

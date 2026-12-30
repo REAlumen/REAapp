@@ -15,7 +15,8 @@ Cada colaborador lo ejecuta con su propia copia de la app de referencia, indicad
 - Siguiente: efectos, fuentes y clips con el mismo método.
 
 ## 2. Registro único de comandos
-Cada acción de la interfaz pasa a ser un comando, expuesto por línea de comandos y MCP. Permite pruebas de interfaz completas.
+Empezado: `app/js/commands.js` reúne el control en vivo (composición, crossfader, BPM, decks, columnas, capas y clips); lo usan los botones, el teclado, MIDI y las pruebas con `realumen.run(id, valor)`.
+Falta: pasar por ahí los menús, los paneles y el editor de salidas, y exponerlo por línea de comandos y MCP.
 
 ## 3. Archivos de referencia
 - `.avc`: mezcla, opacidad, transformación, efectos, cues, transporte y fuentes internas.
@@ -25,7 +26,8 @@ Cada acción de la interfaz pasa a ser un comando, expuesto por línea de comand
 Completar los que faltan y ajustar cada uno contra la imagen de la app de referencia, no por su nombre.
 
 ## 5. Control en vivo
-MIDI, OSC, DMX, atajos, Art-Net, SMPTE y la API REST compatible.
+Hecho: atajos de teclado y MIDI (notas, controles y pitch bend) con asignación por escucha. Falta probarlos con un controlador real.
+Falta: asignar tocando el elemento en pantalla, respuesta MIDI hacia el controlador (luces), rangos y mandos relativos, varios juegos de atajos, OSC, DMX, Art-Net, SMPTE y la API REST compatible.
 
 ## 6. Composición avanzada
 Grupos de capas, animación de parámetros (BPM, línea de tiempo, FFT), Dashboard, deshacer y rehacer, grabación.
@@ -38,12 +40,17 @@ Sin comparar con la app de referencia: Is Key, Black BG, soft edge, Bézier, efe
 
 ## 7b. Rejilla y composición
 Hecho: menús de Columna y Capa (nueva, insertar, duplicar, renombrar, vaciar, quitar, color, plegar, ignorar columna, primer clip, Fader Start, bloqueo, copiar efectos) y Configuración de la composición.
-Falta: grupos de capas, Mask Mode, New Mixer, menús Deck, Group, Clip, Shortcuts y View, y frame rate y profundidad de color configurables.
+Falta: grupos de capas, Mask Mode, New Mixer, menús Group y View, Persistent, miniaturas y Strip Audio/Video del clip, Media Manager, y frame rate y profundidad de color configurables.
+Crossfader medido con `tools/oracle-crossfader.mjs` y `tools/oracle-transport.mjs`: pesos de las cuatro curvas, mezcla de A y B por separado, altura a la que entra y los cuatro comportamientos de los botones. El centro da 50 % a cada lado.
+Hecho con los parámetros de la API: mezcla, tamaño, canales, ancho y alto por clip; tamaño automático y mezcla de transición por capa; volumen del clip hasta +12 dB; Master, velocidad y paneo de la composición; modos Random (salta en cada pulso, medido), Play Once & Clear y punto de partida al volver.
+Sin medir: el audio de cada lado del crossfader, si expulsar un clip a mano usa la transición (aquí sí), qué se ve al terminar Play Once & Clear, el margen del empuje de BPM (aquí 5 %) y las transiciones de capa contra la imagen real.
+Falta del transporte y la transformación: rotación en X e Y, ancla, transformación de capa y de composición, BeatLoopr, y objetivo del clip (Active Layer, Free Layer).
 Autopilot hecho desde el video del usuario: el layer elige anterior, apagado, siguiente o azar y cada clip elige su acción al terminar; las imágenes, generadores y textos tienen duración propia.
 Sin medir: la duración inicial de una imagen (se usan 5 s; en la app de referencia se vieron 3,1 s y 16 s) y cómo la guarda el `.avc`.
 Faders M, A y V en la cabecera de cada layer, y volumen en dB y paneo en el layer y en cada clip con audio, hechos desde el mismo video.
-Sin medir: el rango real de volumen y paneo de la app de referencia (aquí 0 a 1 en volumen, de −∞ a 0 dB, y −1 a 1 en paneo) y si su Fader Start sigue al Master o al fader V.
-Falta en los paneles, visto en el mismo video: Auto Size, tipo de alfa y modo de mezcla del clip, y Behaviour y Curve del crossfader.
+Leído de la API: volumen de composición y capa de −192 a 0 dB, del clip hasta +12 dB, y paneo de −1 a 1.
+Sin medir: si su Fader Start sigue al Master o al fader V.
+Falta en los paneles, visto en el mismo video: tipo de alfa del clip (premultiplicado o directo).
 
 ## 8. Rendimiento
 NDI a 60 fps entrega 17,5 cuadros nuevos/s por la copia entre procesos. 4K a 60 fps no alcanza por clip. Medir con shows reales antes de decidir si pasar el motor a código nativo.

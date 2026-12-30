@@ -168,7 +168,8 @@ test('mientras se edita, las señales no mueven nada', () => {
 test('la luz del pad sigue el estado del clip y solo se envía al cambiar', () => {
   const { s, comp, app } = setup();
   const sent = [];
-  s.outputs = [{ name: 'Fire', send: (m) => sent.push(m) }];
+  s.outputs = [{ name: 'Sintetizador', send: () => assert.fail('solo suena o se enciende lo que se eligió') }, { name: 'Fire', send: (m) => sent.push(m) }];
+  s.settings.midi.outputs.push('Fire');
   s.assign('midi', 'clip.1:2.connect', 'midi:note:1:60', 'Fire');
   s.sendLights(); s.sendLights();
   assert.deepEqual(sent, [[0x90, 60, 0]], 'celda vacía');
@@ -180,7 +181,7 @@ test('la luz del pad sigue el estado del clip y solo se envía al cambiar', () =
   s.list('midi')[0].out = { lights: { both: 0.1 } };
   s.sendLights();
   assert.deepEqual(sent.map((m) => m[2]), [0, 32, 95, 13]);
-  s.settings.midi.offOutputs.push('Fire');
+  s.settings.midi.outputs.length = 0;
   comp.layers[0].activeClip = null;
   s.sendLights();
   assert.equal(sent.length, 4);
@@ -243,4 +244,52 @@ test('los códigos del archivo de atajos se traducen como los muestra la app de 
   assert.equal(decodeKey(0x2f00000000n), 'key:Slash');
   assert.equal(decodeKey(0x2f00000000n, new Map([['NumpadDivide', '/']])), 'key:NumpadDivide');
   assert.equal(decodeKey(0n), null);
+});
+
+// Puerto MIDI como el del navegador; `taken` simula que otro programa lo tiene abierto.
+const fakePort = (name, taken = false) => ({
+  name, state: 'connected', connection: 'closed', onmidimessage: null, taken,
+  async open() { if (this.taken) throw new Error('ocupado'); this.connection = 'open'; return this; },
+  async close() { this.connection = 'closed'; return this; },
+  send() {},
+});
+const fakeAccess = (inputs, outputs) => ({ inputs: new Map(inputs.map((p) => [p, p])), outputs: new Map(outputs.map((p) => [p, p])) });
+
+test('un controlador se usa solo después de elegirlo, y se recuerda al desenchufarlo', async () => {
+  const { s, comp, app, storage } = setup();
+  const [pad, light, synth] = [fakePort('Fire'), fakePort('Fire'), fakePort('Sintetizador')];
+  await s.connectMidi(async () => fakeAccess([pad], [light, synth]));
+  assert.deepEqual(s.devices(), [{ name: 'Fire', inputs: 'free', outputs: 'free' }, { name: 'Sintetizador', inputs: null, outputs: 'free' }]);
+  assert.equal(pad.onmidimessage, null);
+  s.useDevice('Fire', 'inputs', true);
+  assert.equal(pad.connection, 'open');
+  assert.equal(light.connection, 'closed', 'la salida se elige aparte');
+  s.assign('midi', 'comp.master', 'midi:cc:1:7', 'Fire');
+  pad.onmidimessage({ data: [0xb0, 7, 0] });
+  assert.equal(comp.master, 0);
+
+  pad.state = 'disconnected';
+  s.access.onstatechange({ port: pad });
+  assert.equal(s.devices()[0].inputs, 'gone');
+  const again = new Shortcuts(app.commands, { storage });
+  assert.deepEqual(again.settings.midi.inputs, ['Fire']);
+  const back = fakePort('Fire');
+  await again.connectMidi(async () => fakeAccess([back], []));
+  assert.equal(back.connection, 'open', 'al volver a enchufarlo se abre solo');
+  again.useDevice('Fire', 'inputs', false);
+  assert.deepEqual([back.connection, back.onmidimessage], ['closed', null]);
+});
+
+test('un controlador tomado por otro programa se avisa y se puede reintentar', async () => {
+  const { s } = setup();
+  const pad = fakePort('Fire', true);
+  s.settings.midi.inputs.push('Fire');
+  await s.connectMidi(async () => fakeAccess([pad], []));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(s.devices()[0].inputs, 'busy');
+  pad.taken = false;
+  await s.connectMidi(async () => fakeAccess([pad], []));
+  assert.equal(s.devices()[0].inputs, 'open');
+  await s.connectMidi(async () => { throw new Error('sin permiso'); });
+  assert.equal(s.error, 'sin permiso');
 });

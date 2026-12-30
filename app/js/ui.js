@@ -85,7 +85,7 @@ export class UI {
       onClick: (e) => { const r = e.target.getBoundingClientRect(); popup(r.left, r.bottom + 2, items()); },
     }, label);
     bar.replaceChildren(
-      h('span', { class: 'brand' }, 'REAlumen'),
+      h('button', { class: 'menubtn brand', onClick: (e) => { const r = e.target.getBoundingClientRect(); popup(r.left, r.bottom + 2, [{ label: 'Preferencias…', hint: 'Ctrl+,', fn: () => this.app.editor.preferences() }]); } }, 'REAlumen'),
       menu('Composición', () => this.compositionMenu()),
       menu('Deck', () => this.deckMenu(comp.activeDeck)),
       menu('Capa', () => this.layerMenu(this.selectedLayer())),
@@ -1119,6 +1119,7 @@ export class UI {
     const { shortcuts } = this.app;
     const edit = { KeyK: 'key', KeyM: 'midi', KeyO: 'osc', KeyX: 'dmx' }[e.code];
     if (e.ctrlKey && e.shiftKey && edit) { e.preventDefault(); if (this.app.editor.type === edit) this.app.editor.exit(); else this.app.editor.enter(edit); return; }
+    if (e.ctrlKey && e.code === 'Comma') { e.preventDefault(); if (!document.querySelector('.overlay')) this.app.editor.preferences(); return; }
     if (this.app.editor.key(e)) return;
     // Mientras se escribe, las teclas son texto. Un fader con el foco no bloquea los atajos.
     const typing = ['SELECT', 'TEXTAREA'].includes(e.target.tagName) || (e.target.tagName === 'INPUT' && !['range', 'checkbox'].includes(e.target.type));

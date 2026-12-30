@@ -13,6 +13,7 @@ const KINDS = {
 };
 const MODES = { toggle: 'Alternar', mouse: 'Ratón', value: 'Valor fijo', absolute: 'Absoluto', relative: 'Relativo (sin tope)', button: 'Botón' };
 const STATES = { off: 'Apagado', on: 'Encendido', empty: 'Vacío', disconnected: 'Con clip', previewing: 'En preview', connected: 'Al aire', both: 'Al aire y en preview' };
+const PORT = { free: '', open: 'en uso', busy: '⚠ lo está usando otro programa', gone: 'desenchufado' };
 const SCROLLERS = '#grid, #props, #clipprops, #decks, #topbar';
 
 export class ShortcutEditor {
@@ -69,6 +70,7 @@ export class ShortcutEditor {
   }
 
   refresh() {
+    this.refreshPrefs?.();
     if (!this.type) return;
     if (this.app.ui.browserTab === 'shortcuts') this.renderPanel();
     this.draw();
@@ -169,9 +171,13 @@ export class ShortcutEditor {
   importText(text) {
     const { type, name, entries, skipped } = parseShortcuts(text, this.commands, this.shortcuts.layout);
     const saved = this.shortcuts.addPreset(type, name, entries);
+    // El juego nombra sus controladores: quedan elegidos para que funcione al enchufarlos.
+    const devices = [...new Set(entries.map((e) => e.device).filter(Boolean))];
+    for (const d of devices) this.shortcuts.useDevice(d, 'inputs', true);
+    for (const d of new Set(entries.map((e) => e.out?.device).filter(Boolean))) this.shortcuts.useDevice(d, 'outputs', true);
     if (this.type && this.type !== type) this.enter(type);
     const missing = [...new Set(skipped)];
-    return `Importados ${entries.length} atajos de ${KINDS[type].name} en el juego "${saved}".${missing.length ? `\n\nSin equivalente en REAlumen todavía (${missing.length}):\n${missing.join('\n')}` : ''}`;
+    return `Importados ${entries.length} atajos de ${KINDS[type].name} en el juego "${saved}".${devices.length ? `\n\nControlador elegido: ${devices.join(', ')}.` : ''}${missing.length ? `\n\nSin equivalente en REAlumen todavía (${missing.length}):\n${missing.join('\n')}` : ''}`;
   }
 
   renderPanel() {
@@ -205,7 +211,7 @@ export class ShortcutEditor {
 
   properties() {
     const { shortcuts, commands, type, selected } = this;
-    if (!selected) return [h('div', { class: 'sc-wait' }, 'Haz clic en un elemento resaltado.')];
+    if (!selected) return [this.waitNote(), h('div', { class: 'sc-wait' }, 'Haz clic en un elemento resaltado.')];
     const cmd = commands.resolve(selected);
     if (!cmd) return [h('div', { class: 'sc-wait' }, 'Este control no existe en la composición actual. Supr quita su atajo.')];
     const row = (label, ...kids) => h('div', { class: 'fieldrow' }, h('span', { class: 'sc-label' }, label), kids);
@@ -250,7 +256,20 @@ export class ShortcutEditor {
   waitNote() {
     const { shortcuts, type } = this;
     if (type === 'midi' && shortcuts.error) return h('div', { class: 'error' }, `⚠ MIDI no disponible: ${shortcuts.error}`);
-    if (type === 'midi' && !shortcuts.inputs.length) return h('div', { class: 'hint' }, 'No hay ningún controlador conectado. Al enchufarlo aparece solo.');
+    if (type === 'midi') {
+      const list = shortcuts.devices();
+      if (list.some((d) => d.inputs === 'open')) return null;
+      const stuck = list.find((d) => d.inputs === 'busy');
+      const free = list.filter((d) => d.inputs === 'free');
+      const gone = list.filter((d) => d.inputs === 'gone');
+      return h('div', { class: 'sc-devices' },
+        h('div', {}, stuck ? `⚠ ${stuck.name} lo está usando otro programa. Ciérralo y vuelve a intentarlo.`
+          : free.length ? 'Primero elige el controlador que vas a usar:'
+            : gone.length ? `${gone.map((d) => d.name).join(', ')} está desenchufado. Conéctalo por USB o MIDI.`
+              : 'Conecta tu controlador por USB o por una interfaz MIDI.'),
+        ...free.map((d) => h('button', { class: 'on', onClick: () => { shortcuts.useDevice(d.name, 'inputs', true); if (d.outputs) shortcuts.useDevice(d.name, 'outputs', true); } }, `Usar ${d.name}`)),
+        h('button', { onClick: () => this.preferences('midi') }, 'Dispositivos…'));
+    }
     if (type === 'dmx' && !shortcuts.settings.dmx.inputs.length) return h('button', { onClick: () => this.preferences('dmx') }, 'Primero agrega una entrada DMX…');
     return null;
   }
@@ -301,7 +320,6 @@ export class ShortcutEditor {
   apply() {
     const { shortcuts } = this;
     shortcuts.save();
-    shortcuts.bindMidi();
     this.app.configureNet();
   }
 
@@ -319,15 +337,15 @@ export class ShortcutEditor {
     const pages = {
       midi: () => {
         const { midi } = shortcuts.settings;
-        const flip = (key, name) => (on) => { midi[key] = midi[key].filter((n) => n !== name); if (!on) midi[key].push(name); };
-        const devices = [...new Set([...shortcuts.inputs, ...shortcuts.outputs].map((p) => p.name))];
+        const devices = shortcuts.devices();
+        const side = (d, dir, label) => d[dir] && h('label', { class: `midi-side ${d[dir]}` },
+          h('input', { type: 'checkbox', checked: d[dir] !== 'free', onChange: (e) => { shortcuts.useDevice(d.name, dir, e.target.checked); render(); } }), ` ${label}`, PORT[d[dir]] ? h('small', {}, ` ${PORT[d[dir]]}`) : null);
         return [
-          h('h3', {}, 'Controladores'),
+          h('div', { class: 'midi-head' }, h('h3', {}, 'Dispositivos MIDI'), h('button', { type: 'button', title: 'Buscar otra vez los dispositivos conectados', onClick: async () => { await shortcuts.connectMidi(); render(); } }, 'Actualizar')),
           shortcuts.error ? h('div', { class: 'error' }, `⚠ ${shortcuts.error}`) : null,
-          ...devices.map((name) => row(name,
-            shortcuts.inputs.some((p) => p.name === name) ? check('Entrada', !midi.offInputs.includes(name), flip('offInputs', name)) : null,
-            shortcuts.outputs.some((p) => p.name === name) ? check('Salida', !midi.offOutputs.includes(name), flip('offOutputs', name)) : null)),
-          devices.length ? null : h('div', { class: 'hint' }, 'No hay controladores conectados. Al enchufar uno aparece solo.'),
+          h('div', { class: 'midi-list' }, devices.length ? devices.map((d) => h('div', { class: 'midi-device' }, h('b', {}, d.name), side(d, 'inputs', 'Entrada MIDI'), side(d, 'outputs', 'Salida MIDI')))
+            : h('div', { class: 'hint' }, 'No hay dispositivos. Conecta tu controlador por USB o por una interfaz MIDI: aparece solo.')),
+          h('div', { class: 'hint' }, 'Marca Entrada para recibir los pads y perillas, y Salida para que sus luces respondan. Después asígnalos en Atajos → Editar MIDI.'),
           row('Do central', select([[3, 'C3 (Ableton Live)'], [4, 'C4 (Traktor)']], midi.middleC, (v) => { midi.middleC = Number(v); apply(); }, 'Nombre del Do central')),
         ];
       },
@@ -371,6 +389,8 @@ export class ShortcutEditor {
     };
     render();
     shortcuts.onMonitor = (type) => { if (type === current || type === 'status') showLog(); };
-    dialog('Preferencias de control', [tabs, body, status, h('h3', {}, 'Monitor de señales'), log], { okLabel: 'Cerrar', cancel: false, onApply: () => true, onClose: () => { shortcuts.onMonitor = null; } }).classList.add('prefs');
+    // Enchufar, desenchufar o fallar al abrir un dispositivo se ve al momento.
+    this.refreshPrefs = () => { if (current === 'midi') render(); };
+    dialog('Preferencias de control', [tabs, body, status, h('h3', {}, 'Monitor de señales'), log], { okLabel: 'Cerrar', cancel: false, onApply: () => true, onClose: () => { shortcuts.onMonitor = null; this.refreshPrefs = null; } }).classList.add('prefs');
   }
 }

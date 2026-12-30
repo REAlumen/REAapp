@@ -13,7 +13,8 @@ const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 export const LIGHTS = { off: 0, on: 1, empty: 0, disconnected: 0.25, previewing: 0.5, connected: 0.75, both: 1 };
 
 export const defaultSettings = () => ({
-  midi: { offInputs: [], offOutputs: [], middleC: 4 },
+  // Dispositivos elegidos por la persona, por nombre: se recuerdan aunque estén desenchufados.
+  midi: { inputs: [], outputs: [], middleC: 4 },
   osc: { input: false, inPort: 7000, output: false, host: '127.0.0.1', outPort: 7001, bundle: false, all: false },
   dmx: { inputs: [], node: 'REAlumen', address: '' },
 });
@@ -68,6 +69,7 @@ export class Shortcuts {
     this.drags = new Set(); // Atajos en modo ratón cuya tecla sigue pulsada.
     this.inputs = [];
     this.outputs = [];
+    this.busy = new Set(); // Puertos elegidos que no se pudieron abrir, casi siempre por otro programa.
     this.monitor = [];
     this.layout = null;
     this.error = null;
@@ -258,6 +260,30 @@ export class Shortcuts {
   }
 
   // ---- MIDI ----
+  // Un controlador, por USB o por una interfaz MIDI, solo se usa después de elegirlo en Preferencias.
+  // `dir` es 'inputs' o 'outputs'.
+  useDevice(name, dir, on) {
+    const { midi } = this.settings;
+    midi[dir] = midi[dir].filter((n) => n !== name);
+    if (on) midi[dir].push(name);
+    this.busy.delete(`${dir}:${name}`);
+    this.save();
+    this.bindMidi();
+  }
+
+  // Todos los dispositivos conectados o elegidos: { name, inputs, outputs }, donde cada lado es null si no lo
+  // tiene, o 'free' (conectado sin elegir), 'open', 'busy' o 'gone' (elegido y desenchufado).
+  devices() {
+    const { midi } = this.settings;
+    const side = (dir, name) => {
+      const here = this[dir].some((p) => p.name === name);
+      if (!midi[dir].includes(name)) return here ? 'free' : null;
+      return !here ? 'gone' : this.busy.has(`${dir}:${name}`) ? 'busy' : 'open';
+    };
+    const all = new Set([...this.inputs.map((p) => p.name), ...this.outputs.map((p) => p.name), ...midi.inputs, ...midi.outputs]);
+    return [...all].map((name) => ({ name, inputs: side('inputs', name), outputs: side('outputs', name) }));
+  }
+
   message(data, device = null) {
     const m = parseMidi(data);
     if (!m) return;
@@ -269,7 +295,12 @@ export class Shortcuts {
   async connectMidi(request = () => navigator.requestMIDIAccess()) {
     try {
       this.access = await request();
-      this.access.onstatechange = () => this.bindMidi();
+      // Al desenchufar se olvida el fallo anterior: al volver a conectarlo se intenta otra vez.
+      this.access.onstatechange = (e) => {
+        if (e?.port?.state === 'disconnected') for (const dir of ['inputs', 'outputs']) this.busy.delete(`${dir}:${e.port.name}`);
+        this.bindMidi();
+      };
+      this.busy.clear();
       this.error = null;
       this.bindMidi();
     } catch (err) {
@@ -283,19 +314,30 @@ export class Shortcuts {
     const live = (ports) => [...ports.values()].filter((p) => p.state !== 'disconnected');
     this.inputs = live(this.access.inputs);
     this.outputs = live(this.access.outputs);
-    for (const input of this.inputs) input.onmidimessage = this.settings.midi.offInputs.includes(input.name) ? null : (e) => this.message(e.data, input.name);
+    for (const dir of ['inputs', 'outputs']) {
+      for (const port of this[dir]) {
+        const mine = this.settings.midi[dir].includes(port.name);
+        if (dir === 'inputs') port.onmidimessage = mine ? (e) => this.message(e.data, port.name) : null;
+        const key = `${dir}:${port.name}`;
+        if (!mine) { if (port.connection !== 'closed') port.close(); } else if (port.connection !== 'open' && !this.busy.has(key)) {
+          // En Windows un puerto MIDI puede estar tomado por otro programa: se avisa en vez de fallar en silencio.
+          port.open().catch(() => { this.busy.add(key); this.onChange(); });
+        }
+      }
+    }
     this.sent.clear();
     this.onChange();
   }
 
   // Devuelve al controlador el estado de cada botón asignado, solo cuando cambia.
   sendLights() {
-    if (!this.outputs.length || this.capture) return;
+    const ports = this.outputs.filter((o) => this.settings.midi.outputs.includes(o.name) && !this.busy.has(`outputs:${o.name}`));
+    if (!ports.length || this.capture) return;
     for (const entry of this.list('midi')) {
       const [, kind, channel, number] = entry.source.split(':');
       if (kind !== 'note' || entry.out?.device === 'none') continue;
       const name = entry.out?.device || entry.device;
-      const port = this.outputs.find((o) => (!name || o.name === name) && !this.settings.midi.offOutputs.includes(o.name));
+      const port = ports.find((o) => !name || o.name === name);
       if (!port) continue;
       const state = this.commands.state(entry.command);
       const velocity = Math.round((entry.out?.lights?.[state] ?? LIGHTS[state] ?? 0) * 127);

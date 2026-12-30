@@ -227,6 +227,32 @@ export async function runLive({ app, check, attempt }) {
     const cell = (l, c) => `#grid [data-command="clip.${l}:${c}.connect"]`;
     check('la app puede pedir los controladores MIDI', !shortcuts.error, shortcuts.error || `${shortcuts.inputs.length} conectados`);
 
+    // Como al enchufar un controlador por USB: aparece, se elige en Preferencias y recién entonces se usa.
+    const port = (name) => ({ name, state: 'connected', connection: 'closed', onmidimessage: null, sent: [], async open() { this.connection = 'open'; }, async close() { this.connection = 'closed'; }, send(m) { this.sent.push(m); } });
+    const [pad, lights] = [port('Fire'), port('Fire')];
+    const real = shortcuts.access;
+    shortcuts.settings.midi = { inputs: [], outputs: [], middleC: 4 };
+    shortcuts.access = { inputs: new Map([[1, pad]]), outputs: new Map([[1, lights]]) };
+    shortcuts.bindMidi();
+    document.querySelector('#topbar .brand').click();
+    const menuItem = [...document.querySelectorAll('.popup button')].find((b) => b.textContent.startsWith('Preferencias'));
+    check('el menú REAlumen tiene Preferencias', !!menuItem);
+    menuItem.click();
+    await sleep(120);
+    const device = () => [...document.querySelectorAll('.prefs .midi-device')].find((d) => d.textContent.includes('Fire'));
+    check('Preferencias muestra el controlador conectado, sin usarlo todavía', device()?.querySelectorAll('input:checked').length === 0 && pad.connection === 'closed', device()?.textContent);
+    editor.enter('midi');
+    check('Editar MIDI pide elegir primero el controlador', document.querySelector('.sc-props').textContent.includes('Usar Fire'), document.querySelector('.sc-props').textContent);
+    editor.exit();
+    device().querySelectorAll('input')[0].click();
+    device().querySelectorAll('input')[1].click();
+    await sleep(60);
+    check('marcar Entrada y Salida adquiere el dispositivo', pad.connection === 'open' && lights.connection === 'open' && device().textContent.includes('en uso'), device().textContent);
+    pad.onmidimessage({ data: [0x90, 75, 100] });
+    check('el monitor muestra lo que llega del controlador', document.querySelector('.prefs-log').textContent.includes('Fire · 1/D#5 · 100'), document.querySelector('.prefs-log').textContent.slice(0, 80));
+    await window.native.selftestShot('14-dispositivos-midi.png');
+    document.querySelector('.overlay.prefs form').requestSubmit();
+
     key('KeyM', { ctrlKey: true, shiftKey: true });
     await sleep(150);
     const boxes = document.querySelectorAll('.sc-box').length;
@@ -234,7 +260,7 @@ export async function runLive({ app, check, attempt }) {
     const air = comp.layers[1].activeClip;
     click(cell(1, 1));
     check('al editar, un clic elige el clip en lugar de lanzarlo', editor.selected === 'clip.1:1.connect' && comp.layers[1].activeClip === air, editor.selected);
-    shortcuts.message([0x90, 75, 100], 'Fire'); shortcuts.message([0x80, 75, 0], 'Fire');
+    pad.onmidimessage({ data: [0x90, 75, 100] }); pad.onmidimessage({ data: [0x80, 75, 0] });
     await sleep(120);
     check('tocar un pad lo asigna y se ve encima del clip', box('1/D#5').length === 1 && box('1/D#5')[0].classList.contains('sel'), [...document.querySelectorAll('.sc-box.used')].map((b) => b.textContent).join('|'));
     const text = document.getElementById('browser').textContent;
@@ -260,6 +286,8 @@ export async function runLive({ app, check, attempt }) {
     engine.disconnect(comp.layers[0]);
     shortcuts.message([0x90, 75, 100], 'Fire');
     check('fuera de la edición, el pad lanza el clip', !!comp.layers[0].activeClip);
+    await sleep(150);
+    check('y su luz recibe el estado del clip al aire', lights.sent.at(-1)?.join() === '144,75,95', JSON.stringify(lights.sent.slice(-3)));
     shortcuts.message([0xb0, 16, 0], 'Fire');
     check('y el mando mueve el Master', comp.master === 0, comp.master);
     comp.master = 1;
@@ -337,8 +365,9 @@ export async function runLive({ app, check, attempt }) {
     check('las preferencias muestran entradas DMX y el monitor de señales', prefs.includes('Lumiverse 1') && prefs.includes('Nueva entrada') && prefs.includes('canal 3'), prefs.slice(0, 200));
     await window.native.selftestShot('19-preferencias.png');
     document.querySelector('.overlay.prefs form').requestSubmit();
-    Object.assign(shortcuts, before);
+    Object.assign(shortcuts, before, { access: real });
     shortcuts.save();
+    shortcuts.bindMidi();
     app.configureNet();
     app.setComposition(newComposition());
   });

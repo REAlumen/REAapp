@@ -2,14 +2,14 @@
 
 Generado por `node tools/parity.mjs` el 2026-12-30. No editar a mano.
 
-**Amplitud: 46.5 %** (presentes + la mitad de los parciales, sobre 387 temas únicos de la ayuda de la app de referencia).
+**Amplitud: 46.6 %** (presentes + la mitad de los parciales, sobre 387 temas únicos de la ayuda de la app de referencia).
 
 **Preparación para trabajo real: sin medir.** La amplitud solo dice que algo existe. Falta compararlo con la salida y los archivos de la app de referencia.
 
 | Medida | REAlumen | Referencia | % |
 |---|---|---:|---:|
-| Temas de la ayuda presentes | 159 | 387 | 41.1 |
-| Temas de la ayuda parciales | 42 | 387 | 10.9 |
+| Temas de la ayuda presentes | 160 | 387 | 41.3 |
+| Temas de la ayuda parciales | 41 | 387 | 10.6 |
 | Modos de mezcla con el mismo nombre | 59 | 59 | 100.0 |
 | Efectos de video con el mismo nombre | 17 | 110 | 15.5 |
 | Fuentes con el mismo nombre | 10 | 21 | 47.6 |

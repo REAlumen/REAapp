@@ -26,7 +26,7 @@ Falta: pasar por ahí los menús, los paneles y el editor de salidas, y exponerl
 Completar los que faltan y ajustar cada uno contra la imagen de la app de referencia, no por su nombre.
 
 ## 5. Control en vivo
-Hecho desde el video del usuario y lo observado en la app de referencia: edición de teclado, MIDI, OSC y DMX sobre la propia interfaz, con juegos de atajos, objetivo, modos, rango, luz de respuesta por estado, preferencias con monitor de señales e importación de los juegos de teclado y MIDI. DMX entra por Art-Net; OSC entra y sale por UDP con direcciones como las de la app de referencia.
+Hecho desde el video del usuario y lo observado en la app de referencia: edición de teclado, MIDI, OSC y DMX sobre la propia interfaz, con juegos de atajos, objetivo, modos, rango, luz de respuesta por estado, preferencias con monitor de señales e importación de los juegos de teclado y MIDI. Los controladores se eligen en Preferencias, con entrada y salida por separado, y se recuerdan aunque estén desenchufados. DMX entra por Art-Net; OSC entra y sale por UDP con direcciones como las de la app de referencia.
 Sin probar con aparatos reales: controlador MIDI, consola DMX y una superficie OSC. Los controladores que encienden sus luces con mensajes propios del fabricante (sysex) todavía no reciben color.
 Sin confirmar contra la app de referencia: las direcciones OSC que no aparecían en los archivos del usuario ni en su API (por ejemplo, las del transporte y los efectos), y los signos de eje e inversión del modo Ratón.
 Falta: dirección OSC de salida propia, relativos por OSC, SMPTE, salida DMX a luminarias, preferencias generales, de audio, video y grabación, y la API REST compatible.

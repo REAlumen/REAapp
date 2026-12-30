@@ -209,3 +209,11 @@ body[data-editing] [data-command] { cursor: crosshair; }
 .prefs .dialog { width: min(640px, 94vw); }
 .prefs .dialog input[type="number"] { width: 72px; }
 .prefs-log { height: 120px; overflow-y: auto; font-family: Consolas, monospace; font-size: 11px; border: 1px solid var(--line); border-radius: 3px; padding: 4px; }
+.midi-head { display: flex; align-items: center; justify-content: space-between; }
+.midi-list { min-height: 110px; max-height: 32vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px; }
+.midi-device { display: grid; gap: 3px; padding: 4px 0 8px; }
+.midi-side { padding-left: 16px; }
+.midi-side.open small { color: #4fb38f; }
+.midi-side.busy small { color: #ff6b5e; }
+.midi-side.gone { opacity: 0.6; }
+.sc-devices { display: grid; gap: 6px; padding: 8px 6px; border: 1px solid rgba(var(--sc), 0.8); border-radius: 3px; margin-bottom: 8px; }

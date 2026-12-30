@@ -49,7 +49,7 @@ export function popup(x, y, items) {
 }
 
 // Diálogo modal con formulario: `build` devuelve los campos y `apply` los aplica.
-export function dialog(title, fields, { okLabel = 'Aplicar', onApply, onClose }) {
+export function dialog(title, fields, { okLabel = 'Aplicar', cancel = true, onApply, onClose }) {
   const close = () => { overlay.remove(); onClose?.(); };
   const form = el('form', {
     class: 'dialog', onSubmit: (e) => {
@@ -59,7 +59,7 @@ export function dialog(title, fields, { okLabel = 'Aplicar', onApply, onClose })
   },
   el('h3', {}, title), fields,
   el('div', { class: 'dialog-actions' },
-    el('button', { type: 'button', onClick: close }, 'Cancelar'),
+    cancel ? el('button', { type: 'button', onClick: close }, 'Cancelar') : null,
     el('button', { type: 'submit', class: 'on' }, okLabel)));
   const overlay = el('div', { class: 'overlay', onKeydown: (e) => { if (e.key === 'Escape') close(); } }, form);
   document.body.append(overlay);

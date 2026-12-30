@@ -811,6 +811,16 @@ export async function run(options = {}) {
     }
   });
 
+  await attempt('importación de atajos', async () => {
+    for (const e of options.localChecks?.shortcuts || []) {
+      const { parseShortcuts } = await import('./shortcuts-import.js');
+      const got = parseShortcuts(await window.native.readText(e.path), app.commands, app.shortcuts.layout);
+      const missing = [...new Set(got.skipped)].join(', ');
+      check(`${e.label}: atajos importados`, got.entries.length === e.imported && got.entries.length + got.skipped.length === e.total, `${got.entries.length} de ${got.entries.length + got.skipped.length}; sin equivalente: ${missing}`);
+      if (e.sample) check(`${e.label}: un atajo conocido`, got.entries.some((x) => x.command === e.sample.command && x.source === e.sample.source && (x.device || null) === (e.sample.device || null)), JSON.stringify(got.entries[0]));
+    }
+  });
+
   await attempt('capturas', async () => {
     const lines = gen('Rings', [0, 0.8, 1, 8, 0.5]);
     setClip(comp, l3.id, 2, lines);

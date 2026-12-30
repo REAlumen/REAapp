@@ -18,7 +18,14 @@
     "Fade to Bus", "Select Previous Deck", "Select Next Deck", "BPM Adjust", "BPM Nudge Up / Down", "Pause BPM clock",
     "Metronome", "Random Playback", "Play Once and Hold", "Restart", "Continue", "Relative", "Toggle Color Channel",
     "Alpha Channel", "Override Layer Blend Mode", "Maximize Video", "Crossfader Curve", "Crossfader Behaviour",
-    "Crossfader Blend Mode", "Auto Size", "Clip Blend Mode", "Audio Pan", "Input Bypass/Solo"
+    "Crossfader Blend Mode", "Auto Size", "Clip Blend Mode", "Audio Pan", "Input Bypass/Solo",
+    "Keyboard, MIDI, OSC and DMX Shortcuts", "Shortcut Presets", "Shortcut List", "Shortcut Target", "Shortcut Mode", "Set Range",
+    "Mouse Left to Right", "Mouse Up and Down", "Invert Mouse Behaviour", "Set Valuee", "MIDI Message", "MIDI Controller Mode",
+    "Step Size", "Loop Parameter Value", "MIDI Out Velocity", "MIDI Out Status", "OSC Input", "OSC Type Tag", "OSC Output",
+    "DMX Lumiverse", "DMX Channel", "Invert Value", "MIDI Preferences", "MIDI Devices", "Show Traffic", "MIDI Traffic",
+    "OSC Preferences", "Enable OSC Input", "OSC Input Port", "Enable OSC Output", "OSC Output Port", "OSC Output IP Address",
+    "Use Bundles", "OSC Traffic", "DMX Preferences", "Add Art-Net Input", "Delete Art-Net Input", "Art-Net Node Name",
+    "Art-Net Input Settings", "Subnet Number", "Universe", "DMX Channel Offset", "Select Network Adapter"
   ],
   "partial": [
     "Monitors", "Common", "Audio", "Video", "Current Clip", "Speed", "Generator Parameter", "Parameter", "Parameter Value",
@@ -26,7 +33,7 @@
     "Draw Mask", "Draw Input Mask", "Enable Input Mask", "Delete Slice Input Mask", "Composition Settings", "Color Compensation",
     "Soft Edge Gamma", "Camera Input Settings", "Output Width and Height", "Output X and Y Position",
     "Horizontal Slice Warp Points", "Vertical Slice Warp Points", "Slice Point Mode", "Edit Points Mode", "Input Source",
-    "Enable Screen", "Keyboard, MIDI, OSC and DMX Shortcuts", "Shortcut List", "Shortcut Target",
-    "MIDI Message", "MIDI Devices", "Clip Menu", "Composition Menu", "Layer Menu", "AV Master", "Duration Ajdustments"
+    "Enable Screen", "Clip Menu", "Composition Menu", "Layer Menu", "AV Master", "Duration Ajdustments", "Art-Net Monitor",
+    "OSC Output Wildcard", "Preset Menu", "Preferences Window", "Refresh Devices"
   ]
 }

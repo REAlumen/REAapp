@@ -7,6 +7,7 @@ import { parseAvc } from './avc-import.js';
 import { NdiClient, ProgramSender } from './ndi.js';
 import { Commands } from './commands.js';
 import { Shortcuts } from './shortcuts.js';
+import { ShortcutEditor } from './shortcuts-editor.js';
 
 class App {
   constructor() {
@@ -26,9 +27,10 @@ class App {
       this.ui.renderTop();
     };
     this.commands = new Commands(this);
-    this.shortcuts = new Shortcuts(this.commands, { onChange: () => this.ui?.refreshShortcuts?.() });
+    this.shortcuts = new Shortcuts(this.commands, { onChange: () => this.editor?.refresh(), onOutput: (list) => window.native.controlSend(list) });
     this.tapTimes = [];
     this.ui = new UI(this);
+    this.editor = new ShortcutEditor(this);
     this.advanced = new AdvancedOutput(this);
     this.ui.renderAll();
     this.advanced.refreshDisplays();
@@ -41,6 +43,15 @@ class App {
     this.ui.refreshDevices();
     navigator.mediaDevices.addEventListener('devicechange', () => this.ui.refreshDevices());
     this.shortcuts.connectMidi();
+    // Lo que cada tecla tiene impreso, para mostrar los atajos como en el teclado de la persona.
+    navigator.keyboard?.getLayoutMap?.().then((map) => { this.shortcuts.layout = map; }).catch(() => {});
+    window.native.onControl((type, data) => {
+      if (type === 'dmx') this.shortcuts.dmx(data);
+      else if (type === 'osc') for (const m of data) this.shortcuts.osc(m.path, m.args);
+      else { this.netStatus = data; this.shortcuts.onMonitor?.('status'); }
+    });
+    this.configureNet();
+    window.addEventListener('mousemove', (e) => { if (this.shortcuts.drags.size) this.shortcuts.mouseMove(e.movementX, e.movementY); });
     window.addEventListener('keydown', (e) => this.ui.handleKey(e));
     window.addEventListener('keyup', (e) => this.shortcuts.keyUp(e));
     window.addEventListener('blur', () => this.shortcuts.releaseAll());
@@ -65,14 +76,21 @@ class App {
     if (type === 'connect') this.ui.renderGridSoon();
   }
 
-  // Punto de entrada único de las acciones: botones, teclado, MIDI y pruebas. `value` va de 0 a 1.
-  run(id, value = 1) { return this.commands.run(id, value); }
+  // Punto de entrada único de las acciones: botones, teclado, MIDI, OSC, DMX y pruebas. `value` va de 0 a 1.
+  run(id, value) { return this.commands.run(id, value); }
 
-  onCommand(id) {
+  configureNet() {
+    this.netStatus = null;
+    window.native.controlConfigure(this.shortcuts.settings);
+  }
+
+  // Los mandos continuos se reflejan solos (ver UI.tick); el resto redibuja lo suyo.
+  onCommand(id, kind) {
+    if (id === 'bpm' || id.startsWith('bpm.') || id === 'comp.blackout') this.ui.syncClock();
+    if (kind === 'value') return;
     if (id.startsWith('deck.')) this.ui.renderDecks();
-    if (id.startsWith('bpm.') || id === 'comp.blackout') this.ui.syncClock();
-    if (id.startsWith('clip.') || id.startsWith('comp.')) this.ui.renderProps();
-    if (!id.startsWith('bpm.') && !id.startsWith('crossfader')) this.ui.renderGridSoon();
+    if (/^(comp|clip|layer|crossfader)\./.test(id)) this.ui.renderPropsSoon();
+    if (!/^(bpm|crossfader)/.test(id)) this.ui.renderGridSoon();
   }
 
   tapTempo(now = performance.now()) {
@@ -99,6 +117,8 @@ class App {
     this.engine.frame(now);
     this.outputs.frame();
     this.ui.tick();
+    this.shortcuts.tick(now);
+    this.editor.tick(now);
     requestAnimationFrame(this.loop);
   }
 

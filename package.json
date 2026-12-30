@@ -1,7 +1,7 @@
 {
   "name": "realumen",
   "productName": "REAlumen",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Software VJ de escritorio con capas, cues y salidas mapeadas con máscaras",
   "homepage": "https://github.com/REAlumen/REAapp",
   "author": "REAlumen",
@@ -9,7 +9,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node --test \"test/*.test.mjs\"",
+    "test": "node --test --test-force-exit \"test/*.test.mjs\"",
     "selftest": "electron . --selftest",
     "parity": "node tools/parity.mjs",
     "dist": "electron-builder --publish never"
@@ -25,6 +25,7 @@
       "preload.js",
       "ndi-host.js",
       "ndi-lib.js",
+      "control-net.js",
       "app/**",
       "LICENSE",
       "NOTICE.md",

@@ -15,7 +15,7 @@ Cada colaborador lo ejecuta con su propia copia de la app de referencia, indicad
 - Siguiente: efectos, fuentes y clips con el mismo método.
 
 ## 2. Registro único de comandos
-Empezado: `app/js/commands.js` reúne el control en vivo (composición, crossfader, BPM, decks, columnas, capas y clips); lo usan los botones, el teclado, MIDI y las pruebas con `realumen.run(id, valor)`.
+Empezado: `app/js/commands.js` reúne el control en vivo (composición, crossfader, BPM, decks, columnas, capas, clips y parámetros de efectos); lo usan los botones, el teclado, MIDI, OSC, DMX y las pruebas con `realumen.run(id, valor)`. Los controles de la interfaz llevan su comando en `data-command`: uno nuevo debe tenerlo para poder asignarle un atajo.
 Falta: pasar por ahí los menús, los paneles y el editor de salidas, y exponerlo por línea de comandos y MCP.
 
 ## 3. Archivos de referencia
@@ -26,8 +26,10 @@ Falta: pasar por ahí los menús, los paneles y el editor de salidas, y exponerl
 Completar los que faltan y ajustar cada uno contra la imagen de la app de referencia, no por su nombre.
 
 ## 5. Control en vivo
-Hecho: atajos de teclado y MIDI (notas, controles y pitch bend) con asignación por escucha. Falta probarlos con un controlador real.
-Falta: asignar tocando el elemento en pantalla, respuesta MIDI hacia el controlador (luces), rangos y mandos relativos, varios juegos de atajos, OSC, DMX, Art-Net, SMPTE y la API REST compatible.
+Hecho desde el video del usuario y lo observado en la app de referencia: edición de teclado, MIDI, OSC y DMX sobre la propia interfaz, con juegos de atajos, objetivo, modos, rango, luz de respuesta por estado, preferencias con monitor de señales e importación de los juegos de teclado y MIDI. DMX entra por Art-Net; OSC entra y sale por UDP con direcciones como las de la app de referencia.
+Sin probar con aparatos reales: controlador MIDI, consola DMX y una superficie OSC. Los controladores que encienden sus luces con mensajes propios del fabricante (sysex) todavía no reciben color.
+Sin confirmar contra la app de referencia: las direcciones OSC que no aparecían en los archivos del usuario ni en su API (por ejemplo, las del transporte y los efectos), y los signos de eje e inversión del modo Ratón.
+Falta: dirección OSC de salida propia, relativos por OSC, SMPTE, salida DMX a luminarias, preferencias generales, de audio, video y grabación, y la API REST compatible.
 
 ## 6. Composición avanzada
 Grupos de capas, animación de parámetros (BPM, línea de tiempo, FFT), Dashboard, deshacer y rehacer, grabación.

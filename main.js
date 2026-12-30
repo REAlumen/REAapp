@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, protocol, scree
 const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
+const { ControlNet, adapters } = require('./control-net');
 
 const APP_DIR = path.join(__dirname, 'app');
 const MIME = {
@@ -104,6 +105,13 @@ function createWindow() {
   mainWindow.loadURL('app://local/index.html');
 }
 
+// Control por red (DMX por Art-Net y OSC). No abre ningún puerto hasta que se active en Preferencias.
+const controlNet = new ControlNet((type, data) => { if (!mainWindow?.isDestroyed()) mainWindow.webContents.send('control', type, data); });
+ipcMain.handle('control-configure', (_e, config) => { controlNet.configure(config); });
+ipcMain.handle('control-adapters', () => adapters());
+ipcMain.on('control-send', (_e, messages) => controlNet.send(messages));
+app.on('before-quit', () => controlNet.close());
+
 function startNdiHost() {
   const child = utilityProcess.fork(path.join(__dirname, 'ndi-host.js'), [], { serviceName: 'REAlumen NDI', stdio: 'inherit' });
   const { port1, port2 } = new MessageChannelMain();
@@ -125,6 +133,7 @@ const FILTERS = {
   media: [{ name: 'Medios', extensions: [...MEDIA_EXT].map((e) => e.slice(1)) }],
   composition: [{ name: 'Composición REAlumen', extensions: ['realumen', 'prisma'] }],
   avc: [{ name: 'Composición .avc', extensions: ['avc'] }],
+  shortcuts: [{ name: 'Juego de atajos', extensions: ['xml'] }],
   xml: [{ name: 'Configuración de salida', extensions: ['xml'] }],
 };
 
@@ -203,6 +212,18 @@ async function runSelftest() {
       if (err) reject(new Error(`${err.message} ${stderr}`));
       else resolve(JSON.parse(stdout.trim().split('\n').pop()));
     });
+  }));
+  // Envía un paquete UDP a esta misma máquina, y escucha uno, para probar DMX y OSC de verdad por la red.
+  ipcMain.handle('selftest-udp', (_e, bytes, port) => new Promise((resolve) => {
+    const s = require('dgram').createSocket('udp4');
+    s.send(Buffer.from(bytes), port, '127.0.0.1', () => { s.close(); resolve(); });
+  }));
+  ipcMain.handle('selftest-udp-listen', (_e, port, ms) => new Promise((resolve) => {
+    const got = [];
+    const s = require('dgram').createSocket('udp4');
+    s.on('message', (b) => got.push([...b]));
+    s.bind(port, '127.0.0.1');
+    setTimeout(() => { s.close(); resolve(got); }, ms);
   }));
   ipcMain.handle('selftest-write', (_e, name, bytes) => {
     const p = path.join(out, name);

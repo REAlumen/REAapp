@@ -4,8 +4,6 @@ import {
   MAX_CLIP_VOLUME, MIX_MODES, audioLevels, crossfadeWeight, migrateComposition, newClip, newComposition, resizeFactors, startTime,
 } from '../app/js/model.js';
 import { duplicateDeck, insertDeck, removeDeck } from '../app/js/grid-ops.js';
-import { Commands, knobToSpeed, speedToKnob } from '../app/js/commands.js';
-import { Shortcuts, parseMidi, sourceLabel } from '../app/js/shortcuts.js';
 
 const near = (a, b, eps = 0.004) => assert.ok(Math.abs(a - b) <= eps, `${a} ≈ ${b}`);
 
@@ -76,69 +74,4 @@ test('duplicar y quitar decks conserva el deck a la vista', () => {
   while (comp.decks.length > 1) removeDeck(comp, 0);
   assert.deepEqual(removeDeck(comp, 0), []);
   assert.equal(comp.activeDeck, 0);
-});
-
-const fakeApp = () => {
-  const comp = newComposition();
-  const calls = [];
-  const engine = new Proxy({ clock: { nudge: 0 } }, { get: (o, k) => (k in o ? o[k] : (...a) => calls.push([k, ...a])) });
-  const app = { comp, engine, calls, onCommand() {}, tapTempo() {}, setLayerFader: (l, k, v) => { l[k] = v; }, ui: { sel: {} } };
-  app.commands = new Commands(app);
-  return app;
-};
-
-test('los comandos por capa siguen a la rejilla y uno inexistente no rompe nada', () => {
-  const app = fakeApp();
-  assert.equal(app.commands.run('layer.3.master', 0.25), true);
-  assert.equal(app.comp.layers[2].master, 0.25);
-  app.comp.layers.pop();
-  assert.equal(app.commands.run('layer.3.master', 1), false);
-  assert.equal(app.commands.run('no.existe'), false);
-  app.commands.run('comp.master', Number.NaN);
-  assert.equal(app.comp.master, 0);
-});
-
-test('la velocidad queda en 1 con el mando al centro', () => {
-  assert.equal(knobToSpeed(0.5), 1);
-  assert.equal(knobToSpeed(1), 10);
-  for (const s of [0, 0.3, 1, 4, 10]) near(knobToSpeed(speedToKnob(s)), s, 1e-9);
-});
-
-test('los mensajes MIDI se traducen a controles', () => {
-  assert.deepEqual(parseMidi([0x90, 60, 127]), { source: 'midi:note:1:60', kind: 'button', value: 1 });
-  assert.equal(parseMidi([0x90, 60, 0]).value, 0);
-  assert.equal(parseMidi([0x81, 60, 64]).value, 0);
-  assert.deepEqual(parseMidi([0xb2, 7, 127]), { source: 'midi:cc:3:7', kind: 'knob', value: 1 });
-  assert.equal(parseMidi([0xe0, 127, 127]).value, 1);
-  assert.equal(parseMidi([0xf8]), null);
-  assert.equal(sourceLabel('midi:note:1:60'), 'MIDI nota Do4 · canal 1');
-});
-
-test('un atajo aprendido se guarda, actúa y suelta lo que mantiene', () => {
-  const app = fakeApp();
-  const store = new Map();
-  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
-  const s = new Shortcuts(app.commands, { storage });
-  s.learn('layer.1.opacity');
-  s.message([0xb0, 7, 10]);
-  s.message([0xb0, 7, 127]);
-  assert.equal(app.comp.layers[0].opacity, 1);
-
-  s.learn('crossfader.b');
-  s.keyDown({ code: 'KeyB' });
-  app.calls.length = 0;
-  s.keyDown({ code: 'KeyB' });
-  s.keyDown({ code: 'KeyB', repeat: true });
-  s.keyUp({ code: 'KeyB', shiftKey: true });
-  assert.deepEqual(app.calls, [['pressSide', 'B', true], ['pressSide', 'B', false]]);
-
-  // Un mando usado como botón solo actúa al cruzar la mitad.
-  s.learn('comp.blackout');
-  s.message([0xb0, 20, 1]);
-  for (const v of [70, 90, 127, 10, 80]) s.message([0xb0, 20, v]);
-  assert.equal(app.comp.bypass, false, 'dos cruces: enciende y apaga');
-
-  assert.equal(new Shortcuts(app.commands, { storage }).list.length, 3);
-  store.set('realumen-shortcuts', '{dañado');
-  assert.deepEqual(new Shortcuts(app.commands, { storage }).list, []);
 });

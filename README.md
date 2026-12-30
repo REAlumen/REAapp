@@ -13,7 +13,7 @@ Software VJ de escritorio, libre y en desarrollo: capas, columnas, cue points, m
 ## Qué funciona hoy
 - **Composición:** capas, columnas y decks con sus menús, 59 modos de mezcla, opacidad, crossfader con curvas y mezcla propia, BPM con empuje y metrónomo, y transiciones.
 - **Clips:** cue points, transporte con cinco modos de reproducción, BPM sync, disparo normal, toggle y piano, beat snap, autopilot, preview, y mezcla, tamaño y canales de color por clip.
-- **Control en vivo:** control global de reproducción, negro total y atajos de teclado y MIDI asignables.
+- **Control en vivo:** control global de reproducción, negro total, y atajos de teclado, MIDI, OSC y DMX (Art-Net) que se asignan sobre la propia interfaz.
 - **Fuentes:** video (H.264, VP9, AV1 y DXV en DXT1 y DXT5), imágenes, audio, generadores, texto, cámaras y capturadoras, y NDI.
 - **Salidas:** varias pantallas, pantalla completa, ventana o NDI; slices con perspectiva, rejilla o Bézier; polígonos; máscaras de entrada y de salida.
 - **Importación:** lee parte de los archivos `.avc` y `AdvancedOutput.xml`.
